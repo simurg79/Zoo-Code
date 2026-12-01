@@ -64,7 +64,8 @@
 		"unknownError": "Onbekende fout",
 		"indexingRequiresWorkspace": "Indexering vereist een geopende workspace map",
 		"indexingStopped": "Indexering gestopt door gebruiker.",
-		"indexingStoppedPartial": "Indexering gestopt. Gedeeltelijke indexgegevens bewaard."
+		"indexingStoppedPartial": "Indexering gestopt. Gedeeltelijke indexgegevens bewaard.",
+		"cacheReadFailed": "De cache van de code-index kon niet worden gelezen. Bestaande indexgegevens zijn bewaard. Start de indexering opnieuw om het nog eens te proberen."
 	},
 	"semble": {
 		"downloadingBinary": "Semble-binary downloaden...",

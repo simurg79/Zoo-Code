@@ -68,8 +68,8 @@ export class CodeIndexServiceFactory {
 		}
 
 		const config = this.configManager.getConfig()
-		const embedder = this.embedderFactory.create(config)
-		const vectorStore = this.vectorStoreFactory.create(config, this.workspacePath)
+		const embedder = this.embedderFactory.create(config, this.pacers)
+		const vectorStore = this.vectorStoreFactory.create(config, this.workspacePath, this.pacers)
 		const parser = codeParser
 		const scanner = this.directoryScannerFactory.create({
 			embedder,

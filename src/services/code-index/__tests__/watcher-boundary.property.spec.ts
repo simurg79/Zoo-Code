@@ -51,6 +51,7 @@ function setup() {
 	const config = { isFeatureConfigured: true } as CodeIndexConfigManager
 	const cache = {} as CacheManager
 	const store = {
+		rateLimitScope: "qdrant",
 		initialize: vi.fn<IVectorStore["initialize"]>(),
 		upsertPoints: vi.fn<IVectorStore["upsertPoints"]>(),
 		search: vi.fn<IVectorStore["search"]>(),

@@ -64,7 +64,8 @@
 		"unknownError": "未知錯誤",
 		"indexingRequiresWorkspace": "索引需要開啟的工作區資料夾",
 		"indexingStopped": "使用者已停止索引。",
-		"indexingStoppedPartial": "索引已停止。部分索引資料已保留。"
+		"indexingStoppedPartial": "索引已停止。部分索引資料已保留。",
+		"cacheReadFailed": "無法讀取程式碼索引快取。現有索引資料已保留。重新啟動索引以重試。"
 	},
 	"semble": {
 		"downloadingBinary": "正在下載 semble 二進位檔...",

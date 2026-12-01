@@ -64,7 +64,8 @@
 		"unknownError": "Error desconegut",
 		"indexingRequiresWorkspace": "Indexació requereix una carpeta de workspace oberta",
 		"indexingStopped": "Indexació aturada per l'usuari.",
-		"indexingStoppedPartial": "Indexació aturada. Dades d'índex parcials conservades."
+		"indexingStoppedPartial": "Indexació aturada. Dades d'índex parcials conservades.",
+		"cacheReadFailed": "No s'ha pogut llegir la memòria cau de l'índex de codi. S'han conservat les dades de l'índex existent. Torna a iniciar la indexació per tornar-ho a provar."
 	},
 	"semble": {
 		"downloadingBinary": "Descarregant el binari de semble...",

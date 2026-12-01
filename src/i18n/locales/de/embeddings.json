@@ -64,7 +64,8 @@
 		"unknownError": "Unbekannter Fehler",
 		"indexingRequiresWorkspace": "Indexierung erfordert einen offenen Workspace-Ordner",
 		"indexingStopped": "Indexierung vom Benutzer gestoppt.",
-		"indexingStoppedPartial": "Indexierung gestoppt. Teilweise Indexdaten beibehalten."
+		"indexingStoppedPartial": "Indexierung gestoppt. Teilweise Indexdaten beibehalten.",
+		"cacheReadFailed": "Der Cache des Code-Index konnte nicht gelesen werden. Vorhandene Indexdaten wurden beibehalten. Starte die Indexierung erneut, um es noch einmal zu versuchen."
 	},
 	"semble": {
 		"downloadingBinary": "Semble-Binary wird heruntergeladen...",

@@ -64,7 +64,8 @@
 		"unknownError": "Erro desconhecido",
 		"indexingRequiresWorkspace": "A indexação requer uma pasta de workspace aberta",
 		"indexingStopped": "Indexação interrompida pelo usuário.",
-		"indexingStoppedPartial": "Indexação interrompida. Dados de índice parciais preservados."
+		"indexingStoppedPartial": "Indexação interrompida. Dados de índice parciais preservados.",
+		"cacheReadFailed": "Não foi possível ler o cache do índice de código. Os dados do índice existente foram preservados. Inicie a indexação novamente para tentar de novo."
 	},
 	"semble": {
 		"downloadingBinary": "Baixando o binário do semble...",

@@ -24,6 +24,12 @@ type ErrorShape = ErrorDetails & {
 
 type RetryAfterHeaders = Headers | Record<string, unknown>
 
+// ENOENT: Node fs/promises; FileNotFound: vscode.FileSystemError. Other codes stay read failures.
+export function isSourceMissing(error: unknown): boolean {
+	const code = (error as ErrorShape | undefined)?.code
+	return code === "ENOENT" || code === "FileNotFound"
+}
+
 function nonnegativeNumber(value: unknown): number | undefined {
 	if (typeof value !== "number" && typeof value !== "string") return undefined
 	if (typeof value === "string" && !value.trim()) return undefined
@@ -179,6 +185,7 @@ class IndexingError extends Error {
 }
 
 export class EmbeddingError extends IndexingError {}
+export class VectorStoreError extends IndexingError {}
 
 export class IndexingRetryError extends IndexingError {
 	constructor(
