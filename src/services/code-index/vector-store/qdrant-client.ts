@@ -123,7 +123,6 @@ export class QdrantVectorStore implements IVectorStore {
 				{ signal, budget: { retriesUsed: 0 } },
 			)
 		} catch (error) {
-			// The original error keeps initialize()'s existing connection and dimension-mismatch messages.
 			throw error instanceof IndexingRetryError ? error.cause : error
 		}
 	}
