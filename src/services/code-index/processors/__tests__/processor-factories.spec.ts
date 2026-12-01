@@ -5,6 +5,7 @@ import { clearAllMocks } from "../../../../test-utils/reset"
 import { Package } from "../../../../shared/package"
 import { CacheManager } from "../../cache-manager"
 import { ProviderPacerRegistry } from "../../provider-pacer"
+import { FileFailureRegistry } from "../../file-failure-registry"
 import { BATCH_SEGMENT_THRESHOLD } from "../../constants"
 import { OpenAiEmbedder } from "../../embedders/openai"
 import { QdrantVectorStore } from "../../vector-store/qdrant-client"
@@ -51,6 +52,7 @@ describe("processor factories", () => {
 			),
 			parser: codeParser,
 			ignoreInstance: ignore(),
+			failureRegistry: new FileFailureRegistry(),
 			pacers: new ProviderPacerRegistry(),
 		}
 	}
@@ -75,6 +77,7 @@ describe("processor factories", () => {
 				options.cacheManager,
 				options.ignoreInstance,
 				batchSize,
+				options.failureRegistry,
 				options.pacers,
 			)
 			expect(FileWatcher).toHaveBeenCalledWith(
@@ -159,7 +162,13 @@ describe("processor factories", () => {
 		const createEmbedder = vi.spyOn(EmbedderFactory.prototype, "create").mockReturnValue(options.embedder)
 		const createVectorStore = vi.spyOn(VectorStoreFactory.prototype, "create").mockReturnValue(options.vectorStore)
 		const pacers = new ProviderPacerRegistry()
-		const factory = new CodeIndexServiceFactory(configManager, options.workspacePath, options.cacheManager, pacers)
+		const factory = new CodeIndexServiceFactory(
+			configManager,
+			options.workspacePath,
+			options.cacheManager,
+			options.failureRegistry,
+			pacers,
+		)
 
 		const services = factory.createServices(options.context, watcherCache, options.ignoreInstance)
 
@@ -176,6 +185,7 @@ describe("processor factories", () => {
 		expect(vi.mocked(DirectoryScanner).mock.calls[0][3]).toBe(options.cacheManager)
 		expect(vi.mocked(FileWatcher).mock.calls[0][2]).toBe(watcherCache)
 		expect(vi.mocked(FileWatcher).mock.calls[0][0]).toBe(options.workspacePath)
+		expect(vi.mocked(DirectoryScanner).mock.calls[0][6]).toBe(options.failureRegistry)
 	})
 
 	it("does not create services when indexing is not configured", () => {
@@ -188,6 +198,7 @@ describe("processor factories", () => {
 			configManager,
 			options.workspacePath,
 			options.cacheManager,
+			options.failureRegistry,
 			new ProviderPacerRegistry(),
 		)
 

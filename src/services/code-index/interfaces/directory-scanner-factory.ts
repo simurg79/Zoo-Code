@@ -1,7 +1,8 @@
 import type { Ignore } from "ignore"
 import type { CacheManager } from "../cache-manager"
-import type { ICodeParser, IDirectoryScanner, IEmbedder, IVectorStore } from "./index"
+import type { FileFailureRegistry } from "../file-failure-registry"
 import type { ProviderPacerRegistry } from "../provider-pacer"
+import type { ICodeParser, IDirectoryScanner, IEmbedder, IVectorStore } from "./index"
 
 export interface DirectoryScannerFactoryOptions {
 	embedder: IEmbedder
@@ -9,6 +10,7 @@ export interface DirectoryScannerFactoryOptions {
 	parser: ICodeParser
 	cacheManager: CacheManager
 	ignoreInstance: Ignore
+	failureRegistry: FileFailureRegistry
 	pacers: ProviderPacerRegistry
 }
 
