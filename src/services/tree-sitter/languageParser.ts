@@ -95,7 +95,7 @@ export async function loadRequiredLanguageParsers(filesToParse: string[], source
 	for (const ext of extensionsToLoad) {
 		let language: LanguageT
 		let query: QueryT
-		let parserKey = ext // Default to using extension as key
+		const parserKey = ext
 
 		switch (ext) {
 			case "js":
@@ -164,6 +164,7 @@ export async function loadRequiredLanguageParsers(filesToParse: string[], source
 				query = new Query(language, cssQuery)
 				break
 			case "html":
+			case "htm":
 				language = await loadLanguage("html", sourceDirectory)
 				query = new Query(language, htmlQuery)
 				break
@@ -206,7 +207,6 @@ export async function loadRequiredLanguageParsers(filesToParse: string[], source
 				break
 			case "ejs":
 			case "erb":
-				parserKey = "embedded_template" // Use same key for both extensions.
 				language = await loadLanguage("embedded_template", sourceDirectory)
 				query = new Query(language, embeddedTemplateQuery)
 				break
