@@ -159,12 +159,41 @@ describe("CodeParser", () => {
 	})
 
 	describe("parseContent", () => {
-		it("should wait for pending parser loads", async () => {
-			const pendingLoad = new Promise((resolve) => setTimeout(() => resolve(mockLanguageParser), 100))
-			parser["pendingLoads"].set(".js", pendingLoad as Promise<any>)
+		it("shares a pending parser load between concurrent public calls", async () => {
+			let finishLoad!: (loaded: Awaited<ReturnType<typeof loadRequiredLanguageParsers>>) => void
+			vi.mocked(loadRequiredLanguageParsers).mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						finishLoad = resolve
+					}),
+			)
+			const first = parser.parseFile("first.js", { content: "const first = 123" })
+			const second = parser.parseFile("second.js", { content: "const second = 456" })
+			expect(loadRequiredLanguageParsers).toHaveBeenCalledOnce()
 
-			const result = await parser["parseContent"]("test.js", "const test = 123", "hash")
-			expect(result).toBeDefined()
+			// The loader's query is a structural mock with only the capture method used by CodeParser.
+			finishLoad(mockLanguageParser as unknown as Awaited<ReturnType<typeof loadRequiredLanguageParsers>>)
+			await expect(Promise.all([first, second])).resolves.toHaveLength(2)
+			expect(mockLanguageParser.js.parser.parse).toHaveBeenCalledTimes(2)
+		})
+
+		it("wraps a shared load failure for both callers and retries through the public entry point", async () => {
+			const cause = new Error("grammar unavailable")
+			vi.mocked(loadRequiredLanguageParsers).mockRejectedValueOnce(cause)
+			const results = await Promise.allSettled([
+				parser.parseFile("first.js", { content: "const first = 123" }),
+				parser.parseFile("second.js", { content: "const second = 456" }),
+			])
+			for (const result of results) {
+				expect(result.status).toBe("rejected")
+				if (result.status === "rejected") {
+					expect(result.reason).toBeInstanceOf(ParserLoadError)
+					expect(result.reason).toMatchObject({ extension: "js", cause })
+				}
+			}
+			expect(loadRequiredLanguageParsers).toHaveBeenCalledOnce()
+			await expect(parser.parseFile("retry.js", { content: "const retry = 789" })).resolves.toEqual([])
+			expect(loadRequiredLanguageParsers).toHaveBeenCalledTimes(2)
 		})
 
 		it.each([

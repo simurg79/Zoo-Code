@@ -21,7 +21,7 @@ describe("Non-structural Extension Integration Tests", () => {
 		vi.clearAllMocks()
 	})
 
-	it.each(["manual.txt", "legacy.vb"])(
+	it.each(["manual.txt", "legacy.vb", "Main.elm"])(
 		"returns undefined for %s without loading a tree-sitter parser",
 		async (filePath) => {
 			const result = await parseSourceCodeDefinitionsForFile(filePath)

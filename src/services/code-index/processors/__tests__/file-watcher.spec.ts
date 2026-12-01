@@ -6,7 +6,7 @@ import { FileWatcher } from "../file-watcher"
 import { FilePreparation } from "../file-preparation"
 import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
-import { codeParser } from "../parser"
+import { codeParser, ParserLoadError } from "../parser"
 import type { BatchProcessingSummary, FileProcessingResult } from "../../interfaces"
 
 import { clearAllMocks } from "../../../../test-utils/reset"
@@ -30,7 +30,8 @@ vi.mock("../../../core/ignore/RooIgnoreController", () => ({
 	}),
 }))
 vi.mock("ignore")
-vi.mock("../parser", () => ({
+vi.mock("../parser", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../parser")>()),
 	codeParser: {
 		parseFile: vi.fn().mockImplementation(async (filePath: string) => [
 			{
@@ -218,6 +219,29 @@ describe("FileWatcher", () => {
 		} finally {
 			prepare.mockRestore()
 		}
+	})
+
+	it("reports a parser load failure as local_error and processes the next file", async () => {
+		await fileWatcher.initialize()
+		const failure = new ParserLoadError("ts", new Error("grammar unavailable"))
+		const failedPath = "/mock/workspace/src/failed.ts"
+		const healthyPath = "/mock/workspace/src/healthy.ts"
+		vi.mocked(codeParser.parseFile).mockRejectedValueOnce(failure)
+		const batchPromise = waitForNextBatch()
+
+		await mockOnDidCreate({ fsPath: failedPath })
+		await mockOnDidCreate({ fsPath: healthyPath })
+		await flushBatch()
+		const summary = await batchPromise
+
+		expect(summary.processedFiles).toHaveLength(2)
+		expect(summary.processedFiles).toContainEqual({ path: failedPath, status: "local_error", error: failure })
+		expect(summary.processedFiles).toContainEqual(expect.objectContaining({ path: healthyPath, status: "success" }))
+		expect(summary.circuitBreakerOpen).toBe(false)
+		expect(mockEmbedder.createEmbeddings).toHaveBeenCalledExactlyOnceWith(["test content"])
+		expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith(healthyPath, expect.any(String))
+		expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+		expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
 	})
 
 	describe("file filtering", () => {
