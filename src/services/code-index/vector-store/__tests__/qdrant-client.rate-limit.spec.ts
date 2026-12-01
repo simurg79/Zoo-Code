@@ -72,6 +72,23 @@ describe("Qdrant Retry-After (CI-QD-02)", () => {
 		expect((error as VectorStoreError).retryAfterMs).toBeUndefined()
 	})
 
+	it("propagates a failed point deletion as a VectorStoreError with the original cause", async () => {
+		const store = new QdrantVectorStore(
+			path.resolve("/workspace"),
+			"http://example.test:6333",
+			2,
+			undefined,
+			pacers,
+		)
+		const failure = new Error("delete failed")
+		vi.spyOn(store, "collectionExists").mockResolvedValue(true)
+		vi.spyOn(store["client"], "delete").mockRejectedValue(failure)
+		vi.spyOn(console, "error").mockImplementation(() => {})
+		const error = await store.deletePointsByMultipleFilePaths(["a.ts"]).catch((caught: unknown) => caught)
+		expect(error).toBeInstanceOf(VectorStoreError)
+		expect((error as VectorStoreError).cause).toBe(failure)
+	})
+
 	it("scopes Qdrant by normalized URL, independently of workspace and key", () => {
 		const first = new QdrantVectorStore("/first", "http://EXAMPLE.test:6333/", 2, "first-key", pacers)
 		const same = new QdrantVectorStore("/second", "example.test:6333", 2, "second-key", pacers)

@@ -1,6 +1,7 @@
 import { ContextProxy } from "../../../core/config/ContextProxy"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { CodeIndexManager } from "../manager"
+import { CacheManager, CacheReadError } from "../cache-manager"
 import { CodeIndexManagerRegistry } from "../code-index-manager-registry"
 import { CodeIndexServiceFactory } from "../service-factory"
 import { CodeIndexOrchestrator } from "../orchestrator"
@@ -759,6 +760,26 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			await manager.startIndexing()
 
 			expect(mockStateManager.setSystemState).not.toHaveBeenCalledWith("Indexing", expect.any(String))
+		})
+
+		it("keeps no cache manager after a failed cache read, so the next start reads again", async () => {
+			const readError = new CacheReadError(new Error("denied"))
+			const initializeSpy = vi.spyOn(CacheManager.prototype, "initialize").mockRejectedValueOnce(readError)
+			const contextProxy = new ContextProxy(makeExtensionContext())
+			vi.spyOn(contextProxy, "refreshSecrets").mockResolvedValue(undefined)
+			vi.spyOn(contextProxy, "getSecret").mockReturnValue(undefined)
+			vi.spyOn(contextProxy, "getGlobalState").mockReturnValue({
+				codebaseIndexEnabled: true,
+				codebaseIndexQdrantUrl: "http://localhost:6333",
+				codebaseIndexEmbedderProvider: providerIdentifiers.ollama,
+				codebaseIndexEmbedderBaseUrl: "http://localhost:11434",
+				codebaseIndexEmbedderModelId: "nomic-embed-text",
+			})
+			await manager.setWorkspaceEnabled(true)
+
+			await expect(manager.initialize(contextProxy)).rejects.toBe(readError)
+			expect(initializeSpy).toHaveBeenCalledOnce()
+			expect(manager["_cacheManager"]).toBeUndefined()
 		})
 
 		it("should include workspaceEnabled in getCurrentStatus", async () => {

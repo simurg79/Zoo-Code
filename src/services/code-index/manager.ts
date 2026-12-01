@@ -163,8 +163,10 @@ export class CodeIndexManager {
 
 		// 5. CacheManager Initialization
 		if (!this._cacheManager) {
-			this._cacheManager = new CacheManager(this.context, this.workspacePath)
-			await this._cacheManager.initialize()
+			// Assign only after a successful read, so a CacheReadError retries the read next time.
+			const cacheManager = new CacheManager(this.context, this.workspacePath)
+			await cacheManager.initialize()
+			this._cacheManager = cacheManager
 		}
 
 		// 6. Determine if Core Services Need Recreation
@@ -469,8 +471,9 @@ export class CodeIndexManager {
 				try {
 					// Ensure cacheManager is initialized before recreating services
 					if (!this._cacheManager) {
-						this._cacheManager = new CacheManager(this.context, this.workspacePath)
-						await this._cacheManager.initialize()
+						const cacheManager = new CacheManager(this.context, this.workspacePath)
+						await cacheManager.initialize()
+						this._cacheManager = cacheManager
 					}
 
 					// Recreate services with new configuration
