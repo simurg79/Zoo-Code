@@ -461,6 +461,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 							{ cause: deleteError },
 						)
 					}
+					// Deletion errors propagate, so the old points are gone; the next scan re-indexes these files.
+					uniqueFilePaths.forEach((filePath) => this.cacheManager.deleteHash(filePath))
 				}
 				// --- End Deletion Step ---
 

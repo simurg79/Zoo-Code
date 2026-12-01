@@ -64,7 +64,8 @@
 		"unknownError": "Kesalahan tidak diketahui",
 		"indexingRequiresWorkspace": "Pengindeksan memerlukan folder workspace yang terbuka",
 		"indexingStopped": "Pengindeksan dihentikan oleh pengguna.",
-		"indexingStoppedPartial": "Pengindeksan dihentikan. Data indeks parsial dipertahankan."
+		"indexingStoppedPartial": "Pengindeksan dihentikan. Data indeks parsial dipertahankan.",
+		"cacheReadFailed": "Tidak dapat membaca cache indeks kode. Data indeks yang ada tetap disimpan. Mulai pengindeksan lagi untuk mencoba ulang."
 	},
 	"semble": {
 		"downloadingBinary": "Mengunduh biner semble...",

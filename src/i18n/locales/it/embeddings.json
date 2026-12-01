@@ -64,7 +64,8 @@
 		"unknownError": "Errore sconosciuto",
 		"indexingRequiresWorkspace": "L'indicizzazione richiede una cartella di workspace aperta",
 		"indexingStopped": "Indicizzazione interrotta dall'utente.",
-		"indexingStoppedPartial": "Indicizzazione interrotta. Dati di indice parziali conservati."
+		"indexingStoppedPartial": "Indicizzazione interrotta. Dati di indice parziali conservati.",
+		"cacheReadFailed": "Impossibile leggere la cache dell'indice del codice. I dati dell'indice esistente sono stati conservati. Riavvia l'indicizzazione per riprovare."
 	},
 	"semble": {
 		"downloadingBinary": "Download del binario semble in corso...",

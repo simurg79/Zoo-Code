@@ -313,6 +313,20 @@ describe("DirectoryScanner", () => {
 			expectBatchError(onError, "down")
 		})
 
+		it("reports an error and drops the cached hash when upsert retries run out after the deletion", async () => {
+			const onError = vi.fn()
+			const pacedScanner = await createRetryScanner(100)
+			mockEmbedder.createEmbeddings.mockResolvedValue({ embeddings: [[0.5]] })
+			mockVectorStore.upsertPoints.mockRejectedValue(new Error("upsert down"))
+			vi.useFakeTimers()
+			const pending = pacedScanner.scanDirectory("/test", onError)
+			await vi.advanceTimersByTimeAsync(600_000)
+			await pending
+			expect(mockCacheManager.deleteHash).toHaveBeenCalledWith("test/file1.js")
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+			expectBatchError(onError, "upsert down")
+		})
+
 		it("keeps the cached hash when the point deletion fails", async () => {
 			const onError = vi.fn()
 			const pacedScanner = await createRetryScanner(100)
@@ -338,7 +352,7 @@ describe("DirectoryScanner", () => {
 			const pending = pacedScanner.scanDirectory("/test", onError)
 			await vi.advanceTimersByTimeAsync(600_000)
 			await pending
-			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(mockCacheManager.deleteHash).toHaveBeenCalledExactlyOnceWith("test/file1.js")
 			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", expect.any(String))
 			expect(mockCacheManager.updateHash.mock.calls[0][1]).not.toBe("old-hash")
 			expect(onError).not.toHaveBeenCalled()
@@ -379,7 +393,7 @@ describe("DirectoryScanner", () => {
 			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledWith(["test/file1.js"])
 			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
 			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", newFileHash)
-			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(mockCacheManager.deleteHash).toHaveBeenCalledExactlyOnceWith("test/file1.js")
 			expect(onError).not.toHaveBeenCalled()
 		})
 

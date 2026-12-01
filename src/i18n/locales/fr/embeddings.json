@@ -64,7 +64,8 @@
 		"unknownError": "Erreur inconnue",
 		"indexingRequiresWorkspace": "L'indexation nécessite l'ouverture d'un dossier workspace",
 		"indexingStopped": "Indexation arrêtée par l'utilisateur.",
-		"indexingStoppedPartial": "Indexation arrêtée. Données d'index partielles conservées."
+		"indexingStoppedPartial": "Indexation arrêtée. Données d'index partielles conservées.",
+		"cacheReadFailed": "Impossible de lire le cache de l'index du code. Les données de l'index existant ont été conservées. Relance l'indexation pour réessayer."
 	},
 	"semble": {
 		"downloadingBinary": "Téléchargement du binaire semble...",

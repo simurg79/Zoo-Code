@@ -42,7 +42,13 @@ describe("processor factories", () => {
 			workspacePath: "/workspace",
 			cacheManager: new CacheManager(context, "/workspace"),
 			embedder: new OpenAiEmbedder({ openAiNativeApiKey: "test-key" }),
-			vectorStore: new QdrantVectorStore("/workspace", "http://localhost:6333", 512),
+			vectorStore: new QdrantVectorStore(
+				"/workspace",
+				"http://localhost:6333",
+				512,
+				undefined,
+				new ProviderPacerRegistry(),
+			),
 			parser: codeParser,
 			ignoreInstance: ignore(),
 			pacers: new ProviderPacerRegistry(),
@@ -158,8 +164,8 @@ describe("processor factories", () => {
 		const services = factory.createServices(options.context, watcherCache, options.ignoreInstance)
 
 		expect(configManager.getConfig).toHaveBeenCalledTimes(1)
-		expect(createEmbedder).toHaveBeenCalledExactlyOnceWith(config)
-		expect(createVectorStore).toHaveBeenCalledExactlyOnceWith(config, options.workspacePath)
+		expect(createEmbedder).toHaveBeenCalledExactlyOnceWith(config, pacers)
+		expect(createVectorStore).toHaveBeenCalledExactlyOnceWith(config, options.workspacePath, pacers)
 		expect(services).toEqual({
 			embedder: options.embedder,
 			vectorStore: options.vectorStore,
