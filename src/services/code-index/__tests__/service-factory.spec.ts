@@ -13,6 +13,7 @@ import { BedrockEmbedder } from "../embedders/bedrock"
 import { OpenRouterEmbedder } from "../embedders/openrouter"
 import type { CodeIndexConfig } from "../interfaces/config"
 import { ProviderPacerRegistry } from "../provider-pacer"
+import { FileFailureRegistry } from "../file-failure-registry"
 
 import { clearAllMocks } from "../../../test-utils/reset"
 
@@ -77,7 +78,13 @@ describe("CodeIndexServiceFactory", () => {
 
 		mockCacheManager = {}
 
-		factory = new CodeIndexServiceFactory(mockConfigManager, "/test/workspace", mockCacheManager, pacers)
+		factory = new CodeIndexServiceFactory(
+			mockConfigManager,
+			"/test/workspace",
+			mockCacheManager,
+			new FileFailureRegistry(),
+			pacers,
+		)
 	})
 
 	describe("createEmbedder", () => {

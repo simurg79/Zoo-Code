@@ -14,6 +14,7 @@ import { FileWatcherFactory } from "./processors/file-watcher-factory"
 import { ICodeParser, IEmbedder, IFileWatcher, IVectorStore } from "./interfaces"
 import { CodeIndexConfigManager } from "./config-manager"
 import { CacheManager } from "./cache-manager"
+import type { FileFailureRegistry } from "./file-failure-registry"
 import type { ProviderPacerRegistry } from "./provider-pacer"
 
 /**
@@ -33,6 +34,7 @@ export class CodeIndexServiceFactory {
 		private readonly configManager: CodeIndexConfigManager,
 		private readonly workspacePath: string,
 		private readonly cacheManager: CacheManager,
+		private readonly failureRegistry: FileFailureRegistry,
 		private readonly pacers: ProviderPacerRegistry,
 	) {}
 
@@ -77,6 +79,7 @@ export class CodeIndexServiceFactory {
 			parser,
 			cacheManager: this.cacheManager,
 			ignoreInstance,
+			failureRegistry: this.failureRegistry,
 			pacers: this.pacers,
 		})
 		const fileWatcher = this.fileWatcherFactory.create({

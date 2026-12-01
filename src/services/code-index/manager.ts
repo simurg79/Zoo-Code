@@ -10,6 +10,7 @@ import { CodeIndexOrchestrator } from "./orchestrator"
 import { CacheManager } from "./cache-manager"
 import { SembleProvider } from "./semble"
 import { ProviderPacerRegistry } from "./provider-pacer"
+import { FileFailureRegistry } from "./file-failure-registry"
 import { RooIgnoreController } from "../../core/ignore/RooIgnoreController"
 import fs from "fs/promises"
 import ignore from "ignore"
@@ -26,6 +27,7 @@ export class CodeIndexManager {
 	private _searchService: CodeIndexSearchService | undefined
 	private _cacheManager: CacheManager | undefined
 	private _sembleProvider: SembleProvider | undefined
+	private readonly failureRegistry = new FileFailureRegistry()
 	// One pacer set per workspace: recreating services must not reset provider waits.
 	private readonly pacers = new ProviderPacerRegistry()
 
@@ -384,6 +386,7 @@ export class CodeIndexManager {
 			this._configManager!,
 			this.workspacePath,
 			this._cacheManager!,
+			this.failureRegistry,
 			this.pacers,
 		)
 
