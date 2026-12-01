@@ -3,6 +3,7 @@
 import { createHash } from "crypto"
 import { DirectoryScanner } from "../scanner"
 import { ProviderPacerRegistry } from "../../provider-pacer"
+import { ParserLoadError } from "../parser"
 import { stat } from "fs/promises"
 
 vi.mock("../../../../i18n", () => ({
@@ -177,6 +178,28 @@ describe("DirectoryScanner", () => {
 			const result = await scanner.scanDirectory("/test")
 			expect(result.stats.skipped).toBe(1)
 			expect(mockCodeParser.parseFile).not.toHaveBeenCalled()
+		})
+
+		it("reports a parser load failure without caching the failed file and continues scanning", async () => {
+			const failure = new ParserLoadError("js", new Error("grammar unavailable"))
+			mockCodeParser.parseFile.mockRejectedValueOnce(failure).mockResolvedValueOnce([])
+			const onError = vi.fn<(error: Error) => void>()
+
+			const result = await scanner.scanDirectory("/test", onError)
+
+			expect(result.stats).toEqual({ processed: 1, skipped: 0 })
+			expect(mockCodeParser.parseFile).toHaveBeenCalledTimes(2)
+			expect(onError).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ message: expect.stringContaining(failure.message) }),
+			)
+			expect(onError.mock.calls[0][0].message).toContain("test/file1.js")
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith(
+				"test/file2.js",
+				createHash("sha256").update("test content").digest("hex"),
+			)
+			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
+			expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
 		})
 
 		it("should parse changed files and return empty codeBlocks array", async () => {

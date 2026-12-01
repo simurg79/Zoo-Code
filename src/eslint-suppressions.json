@@ -1071,7 +1071,7 @@
 	},
 	"services/code-index/processors/__tests__/parser.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 19
+			"count": 18
 		}
 	},
 	"services/code-index/processors/__tests__/scanner.spec.ts": {

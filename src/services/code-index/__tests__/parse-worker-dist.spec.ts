@@ -1,12 +1,44 @@
 import { stat, readFile } from "node:fs/promises"
 import * as path from "node:path"
 import { build } from "esbuild"
+import { Worker } from "node:worker_threads"
 
 // Runs in the dist lane after `bundle`; paths are relative to the src/ package root.
 const distDirectory = path.resolve("dist")
 const builtWorker = path.join(distDirectory, "workers", "codeIndexParse.js")
 
 describe("built code-index parse worker", () => {
+	it.each(["js", "txt", "elm", "htm", "ejs", "erb"])(
+		"parses %s through the built worker's message boundary",
+		async (extension) => {
+			const worker = new Worker(builtWorker, { workerData: { wasmDirectory: distDirectory } })
+			try {
+				const response = new Promise<{ id: number; blocks?: { fileHash: string }[]; error?: unknown }>(
+					(resolve, reject) => {
+						worker.once("message", resolve)
+						worker.once("error", reject)
+					},
+				)
+				worker.postMessage({
+					id: 42,
+					filePath: `example.${extension}`,
+					content:
+						"const example = 'worker boundary content with enough characters for fallback chunking';\n".repeat(
+							3,
+						),
+					fileHash: "worker-file-hash",
+				})
+				const result = await response
+				expect(result.id).toBe(42)
+				expect(result.error).toBeUndefined()
+				expect(result.blocks?.length).toBeGreaterThan(0)
+				expect(result.blocks?.every((block) => block.fileHash === "worker-file-hash")).toBe(true)
+			} finally {
+				await worker.terminate()
+			}
+		},
+	)
+
 	it("CI-PW-08: the worker's inputs exclude telemetry, i18n and the ignore controller", async () => {
 		const result = await build({
 			entryPoints: ["workers/codeIndexParse.ts"],

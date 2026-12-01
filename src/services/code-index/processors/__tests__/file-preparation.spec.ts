@@ -7,6 +7,7 @@ import { MAX_FILE_SIZE_BYTES, QDRANT_CODE_BLOCK_NAMESPACE } from "../../constant
 import { FilePreparation } from "../file-preparation"
 import type { FilePreparationDependencies } from "../file-preparation-dependencies"
 import { ProviderPacerRegistry } from "../../provider-pacer"
+import { ParserLoadError } from "../parser"
 
 // Keep path spies local to the modules under test, not Node or the test runner.
 vi.mock("path", async (importOriginal) => {
@@ -70,6 +71,26 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 			pacers: new ProviderPacerRegistry(),
 		} satisfies FilePreparationDependencies
 	}
+
+	it("keeps parser load failures local and allows a later preparation to succeed", async () => {
+		const dependencies = setup()
+		const failure = new ParserLoadError("ts", new Error("grammar unavailable"))
+		dependencies.parser.parseFile.mockRejectedValueOnce(failure)
+		const preparation = new FilePreparation(dependencies)
+
+		expect(await preparation.prepareFile(filePath)).toEqual({
+			path: filePath,
+			status: "local_error",
+			error: failure,
+		})
+		expect(dependencies.embedder.createEmbeddings).not.toHaveBeenCalled()
+		expect(await preparation.prepareFile(filePath)).toMatchObject({
+			path: filePath,
+			status: "processed_for_batching",
+		})
+		expect(dependencies.parser.parseFile).toHaveBeenCalledTimes(2)
+		expect(dependencies.embedder.createEmbeddings).toHaveBeenCalledExactlyOnceWith([content])
+	})
 
 	it("waits on the scope's pacer and retries a 429", async () => {
 		const dependencies = setup()
