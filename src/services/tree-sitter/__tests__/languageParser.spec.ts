@@ -2,6 +2,8 @@
 
 import * as path from "path"
 import { loadRequiredLanguageParsers } from "../languageParser"
+import { extensions } from "../extensions"
+import { isFallbackExtension } from "../../shared/fallback-extensions"
 
 // Path to the directory containing the WASM files.
 const WASM_DIR = path.join(__dirname, "../../../node_modules/tree-sitter-wasms/out")
@@ -53,6 +55,19 @@ describe("loadRequiredLanguageParsers", () => {
 		const parsers = await loadRequiredLanguageParsers(["test.dart"], WASM_DIR)
 		expect(parsers.dart).toBeDefined()
 		expect(parsers.dart.query).toBeDefined()
+	})
+
+	it("loads a grammar for every listed extension that is not markdown or fallback", async () => {
+		const files = extensions
+			.filter((extension) => ![".md", ".markdown"].includes(extension) && !isFallbackExtension(extension))
+			.map((extension) => `test${extension}`)
+		const parsers = await loadRequiredLanguageParsers(files, WASM_DIR)
+		expect(parsers.htm?.query).toBeDefined()
+		expect(parsers.ejs?.query).toBeDefined()
+		expect(parsers.erb?.query).toBeDefined()
+		for (const file of files) {
+			expect(parsers[path.extname(file).slice(1)]).toBeDefined()
+		}
 	})
 
 	it("should throw error for unsupported file extensions", async () => {
