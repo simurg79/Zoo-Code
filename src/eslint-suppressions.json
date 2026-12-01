@@ -1079,11 +1079,6 @@
 			"count": 26
 		}
 	},
-	"services/code-index/processors/file-watcher.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 2
-		}
-	},
 	"services/code-index/semble/__tests__/provider.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 12
