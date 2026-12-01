@@ -703,11 +703,18 @@ describe("FileWatcher", () => {
 		})
 
 		it.each([
-			{ name: "removal on a delete event", type: "delete" as const, missing: false },
-			{ name: "removal on a change event that finds the file missing", type: "change" as const, missing: true },
-			{ name: "upsert", type: "create" as const, missing: false },
-		])("counts a single failed $name as a storage failure", async ({ type, missing }) => {
+			{ name: "removal on a delete event", type: "delete" as const, missing: false, cached: false },
+			{
+				name: "removal on a change event that finds the file missing",
+				type: "change" as const,
+				missing: true,
+				cached: false,
+			},
+			{ name: "upsert", type: "create" as const, missing: false, cached: false },
+			{ name: "deletion before replacement", type: "change" as const, missing: false, cached: true },
+		])("counts a single failed $name as a storage failure", async ({ type, missing, cached }) => {
 			await fileWatcher.initialize()
+			if (cached) mockCacheManager.getHash.mockReturnValue("previous-hash")
 			const storageError = new Error("Vector store unavailable")
 			mockVectorStore.deletePointsByFilePath.mockRejectedValue(storageError)
 			mockVectorStore.upsertPoints.mockRejectedValue(storageError)
@@ -731,6 +738,13 @@ describe("FileWatcher", () => {
 						expect.objectContaining({ path: filePath, status: "error" }),
 					])
 					expect(summary.circuitBreakerOpen).toBe(index === 2)
+				}
+				if (cached) {
+					expect(mockVectorStore.deletePointsByFilePath).toHaveBeenCalled()
+					expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+					expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+					expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+					expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
 				}
 			} finally {
 				prepare?.mockRestore()
