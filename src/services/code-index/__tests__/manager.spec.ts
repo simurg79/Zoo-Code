@@ -3,6 +3,7 @@ import { makeExtensionContext } from "../../../test-utils/vscode"
 import { CodeIndexManager } from "../manager"
 import { CacheManager, CacheReadError } from "../cache-manager"
 import { CodeIndexManagerRegistry } from "../code-index-manager-registry"
+import { CodeIndexConfigManager } from "../config-manager"
 import { CodeIndexServiceFactory } from "../service-factory"
 import { CodeIndexOrchestrator } from "../orchestrator"
 import { CodeIndexSearchService } from "../search-service"
@@ -762,25 +763,55 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			expect(mockStateManager.setSystemState).not.toHaveBeenCalledWith("Indexing", expect.any(String))
 		})
 
-		it("keeps no cache manager after a failed cache read, so the next start reads again", async () => {
-			const readError = new CacheReadError(new Error("denied"))
-			const initializeSpy = vi.spyOn(CacheManager.prototype, "initialize").mockRejectedValueOnce(readError)
-			const contextProxy = new ContextProxy(makeExtensionContext())
-			vi.spyOn(contextProxy, "refreshSecrets").mockResolvedValue(undefined)
-			vi.spyOn(contextProxy, "getSecret").mockReturnValue(undefined)
-			vi.spyOn(contextProxy, "getGlobalState").mockReturnValue({
-				codebaseIndexEnabled: true,
-				codebaseIndexQdrantUrl: "http://localhost:6333",
-				codebaseIndexEmbedderProvider: providerIdentifiers.ollama,
-				codebaseIndexEmbedderBaseUrl: "http://localhost:11434",
-				codebaseIndexEmbedderModelId: "nomic-embed-text",
-			})
-			await manager.setWorkspaceEnabled(true)
+		it.each(["initialize", "handleSettingsChange"] as const)(
+			"%s retries a failed cache read and keeps the cache manager only after success",
+			async (entryPoint) => {
+				const readError = new CacheReadError(new Error("denied"))
+				const initializeSpy = vi
+					.spyOn(CacheManager.prototype, "initialize")
+					.mockRejectedValueOnce(readError)
+					.mockResolvedValue(undefined)
+				const contextProxy = new ContextProxy(makeExtensionContext())
+				vi.spyOn(contextProxy, "refreshSecrets").mockResolvedValue(undefined)
+				vi.spyOn(contextProxy, "getSecret").mockReturnValue(undefined)
+				vi.spyOn(contextProxy, "getGlobalState").mockReturnValue({
+					codebaseIndexEnabled: true,
+					codebaseIndexQdrantUrl: "http://localhost:6333",
+					codebaseIndexEmbedderProvider: providerIdentifiers.ollama,
+					codebaseIndexEmbedderBaseUrl: "http://localhost:11434",
+					codebaseIndexEmbedderModelId: "nomic-embed-text",
+				})
+				const configManager = new CodeIndexConfigManager(contextProxy)
+				const configuration = await configManager.loadConfiguration()
+				vi.spyOn(configManager, "loadConfiguration").mockResolvedValue({
+					...configuration,
+					requiresRestart: true,
+				})
+				manager["_configManager"] = configManager
+				const recreateServices = manager["_recreateServices"]
+				const recreateServicesMock = vi.fn<typeof recreateServices>().mockResolvedValue(undefined)
+				manager["_recreateServices"] = recreateServicesMock
+				try {
+					await manager.setWorkspaceEnabled(true)
+					const start = () =>
+						entryPoint === "initialize" ? manager.initialize(contextProxy) : manager.handleSettingsChange()
 
-			await expect(manager.initialize(contextProxy)).rejects.toBe(readError)
-			expect(initializeSpy).toHaveBeenCalledOnce()
-			expect(manager["_cacheManager"]).toBeUndefined()
-		})
+					expect(manager["_cacheManager"]).toBeUndefined()
+					await expect(start()).rejects.toBe(readError)
+					expect(initializeSpy).toHaveBeenCalledOnce()
+					expect(manager["_cacheManager"]).toBeUndefined()
+					expect(recreateServicesMock).not.toHaveBeenCalled()
+
+					await start()
+					expect(initializeSpy).toHaveBeenCalledTimes(2)
+					expect(manager["_cacheManager"]).toBeInstanceOf(CacheManager)
+					expect(recreateServicesMock).toHaveBeenCalledOnce()
+				} finally {
+					initializeSpy.mockRestore()
+					manager["_recreateServices"] = recreateServices
+				}
+			},
+		)
 
 		it("should include workspaceEnabled in getCurrentStatus", async () => {
 			await manager.setAutoEnableDefault(false)
