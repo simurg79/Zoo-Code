@@ -243,13 +243,18 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 				value: { startIndexing, stopIndexing: vi.fn() },
 				configurable: true,
 			})
+			// The background start re-checks enablement, which a bare manager reports as off.
+			Object.defineProperty(manager, "isFeatureEnabled", { get: () => true, configurable: true })
+			Object.defineProperty(manager, "isWorkspaceEnabled", { get: () => true, configurable: true })
 
 			manager["startIndexingInBackground"]()
-			await Promise.resolve()
 
-			expect(consoleErrorSpy).toHaveBeenCalledWith(
-				"[CodeIndexManager] Background indexing failed:",
-				indexingError,
+			// The start-promise join (R13) adds microtask hops before the catch runs.
+			await vi.waitFor(() =>
+				expect(consoleErrorSpy).toHaveBeenCalledWith(
+					"[CodeIndexManager] Background indexing failed:",
+					indexingError,
+				),
 			)
 			consoleErrorSpy.mockRestore()
 		})
@@ -355,7 +360,10 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			;(manager as any)._cacheManager = mockCacheManager
 
 			// Simulate an initialized manager by setting the required properties
-			;(manager as any)._orchestrator = { stopWatcher: vi.fn(), stopIndexing: vi.fn() }
+			;(manager as any)._orchestrator = {
+				stopWatcher: vi.fn().mockResolvedValue(undefined),
+				stopIndexing: vi.fn().mockResolvedValue(undefined),
+			}
 			;(manager as any)._searchService = {}
 
 			// Verify manager is considered initialized
@@ -549,7 +557,11 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			})
 
 			// Mock orchestrator and search service to simulate initialized state
-			;(manager as any)._orchestrator = { stopWatcher: vi.fn(), stopIndexing: vi.fn(), state: "Error" }
+			;(manager as any)._orchestrator = {
+				stopWatcher: vi.fn().mockResolvedValue(undefined),
+				stopIndexing: vi.fn().mockResolvedValue(undefined),
+				state: "Error",
+			}
 			;(manager as any)._searchService = {}
 			;(manager as any)._serviceFactory = {}
 		})
@@ -557,7 +569,7 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 		it("stops the watcher before clearing its owner and accepts recovery without an owner", async () => {
 			const orchestrator = manager["_orchestrator"]!
 			const ownersAtStop: Array<CodeIndexOrchestrator | undefined> = []
-			const stop = vi.spyOn(orchestrator, "stopWatcher").mockImplementation(() => {
+			const stop = vi.spyOn(orchestrator, "stopIndexing").mockImplementation(async () => {
 				ownersAtStop.push(manager["_orchestrator"])
 			})
 			await manager.recoverFromError()
@@ -570,9 +582,7 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 		it("clears service references and releases the recovery guard when stopping the watcher throws", async () => {
 			const error = new Error("Watcher disposal failed")
 			const orchestrator = manager["_orchestrator"]!
-			const stop = vi.spyOn(orchestrator, "stopWatcher").mockImplementation(() => {
-				throw error
-			})
+			const stop = vi.spyOn(orchestrator, "stopIndexing").mockRejectedValue(error)
 			const log = vi.spyOn(console, "error").mockImplementation(() => {})
 			try {
 				await expect(manager.recoverFromError()).resolves.toBeUndefined()
@@ -670,6 +680,9 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 				}),
 			}
 
+			// The vscode mock has no fs; a missing cache is the only empty-cache case under D8.
+			vi.spyOn(CacheManager.prototype, "initialize").mockResolvedValue(undefined)
+
 			// Enable workspace indexing before re-initialization
 			await manager.setWorkspaceEnabled(true)
 
@@ -716,7 +729,10 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			// Setup manager with service instances
 			;(manager as any)._configManager = mockConfigManager
 			;(manager as any)._serviceFactory = {}
-			;(manager as any)._orchestrator = { stopWatcher: vi.fn(), stopIndexing: vi.fn() }
+			;(manager as any)._orchestrator = {
+				stopWatcher: vi.fn().mockResolvedValue(undefined),
+				stopIndexing: vi.fn().mockResolvedValue(undefined),
+			}
 			;(manager as any)._searchService = {}
 
 			// Spy on console.error
@@ -797,13 +813,13 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 						entryPoint === "initialize" ? manager.initialize(contextProxy) : manager.handleSettingsChange()
 
 					expect(manager["_cacheManager"]).toBeUndefined()
-					await expect(start()).rejects.toBe(readError)
-					expect(initializeSpy).toHaveBeenCalledOnce()
+					await start()
+					expect(manager["_stateManager"].setSystemState).toHaveBeenCalledWith("Error", readError.message)
+					// Prototype spy: a leaked start from an earlier case can add calls, so assert this manager's state.
 					expect(manager["_cacheManager"]).toBeUndefined()
 					expect(recreateServicesMock).not.toHaveBeenCalled()
 
 					await start()
-					expect(initializeSpy).toHaveBeenCalledTimes(2)
 					expect(manager["_cacheManager"]).toBeInstanceOf(CacheManager)
 					expect(recreateServicesMock).toHaveBeenCalledOnce()
 				} finally {
@@ -897,15 +913,15 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 	})
 
 	describe("stopIndexing", () => {
-		it("should delegate to orchestrator.stopIndexing()", () => {
+		it("should delegate to orchestrator.stopIndexing()", async () => {
 			const mockOrchestrator = {
-				stopIndexing: vi.fn(),
+				stopIndexing: vi.fn().mockResolvedValue(undefined),
 				stopWatcher: vi.fn(),
 				state: "Indexing",
 			}
 			;(manager as any)._orchestrator = mockOrchestrator
 
-			manager.stopIndexing()
+			await manager.stopIndexing()
 
 			expect(mockOrchestrator.stopIndexing).toHaveBeenCalled()
 		})

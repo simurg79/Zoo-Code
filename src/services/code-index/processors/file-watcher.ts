@@ -165,6 +165,10 @@ export class FileWatcher implements IFileWatcher {
 		this.accumulatedEvents.clear()
 	}
 
+	settled(): Promise<void> {
+		return this.batchQueue
+	}
+
 	/**
 	 * Handles file creation events
 	 * @param uri URI of the created file

@@ -12,7 +12,6 @@ import { ProviderPacerRegistry } from "../provider-pacer"
 import { TelemetryService } from "@roo-code/telemetry"
 import { makeUri } from "../../../test-utils/vscode"
 
-vi.mock("../processors/parser", () => ({ codeParser: {} }))
 vi.mock("../processors/file-preparation", () => ({ FilePreparation: class {}, SKIP_UNCHANGED: "unchanged" }))
 vi.mock("../../../core/ignore/RooIgnoreController", () => ({ RooIgnoreController: class {} }))
 vi.mock("@roo-code/telemetry", () => ({ TelemetryService: { instance: { captureEvent: vi.fn() } } }))
@@ -74,6 +73,8 @@ function setup() {
 		markIndexingIncomplete: vi.fn<IVectorStore["markIndexingIncomplete"]>(),
 	} satisfies IVectorStore
 	const scanner = {} as DirectoryScanner
+	const failures = new FileFailureRegistry()
+	const pacers = new ProviderPacerRegistry()
 	const context = {} as vscode.ExtensionContext
 	const watcher = new FileWatcher(
 		"/workspace",
@@ -84,18 +85,31 @@ function setup() {
 		undefined,
 		undefined,
 		60,
-		new FileFailureRegistry(),
-		new ProviderPacerRegistry(),
+		failures,
+		pacers,
 		parser,
 	)
 	const state = new CodeIndexStateManager()
-	const orchestrator = new CodeIndexOrchestrator(config, state, "/workspace", cache, store, scanner, watcher)
+	const orchestrator = new CodeIndexOrchestrator(
+		config,
+		state,
+		"/workspace",
+		cache,
+		store,
+		scanner,
+		watcher,
+		failures,
+		pacers,
+		{ open: vi.fn() },
+	)
+	// These properties start the watcher directly; the scan phase they skip is complete.
+	orchestrator["scanDone"] = true
 	const prepare = vi.fn<(path: string) => Promise<FileProcessingResult>>()
 	watcher["filePreparation"].prepareFile = prepare
 	// The writer's boolean result is the shared-service outcome the breaker counts.
 	const writer = { replace: vi.fn(async () => true), remove: vi.fn(async () => true) }
 	Object.assign(watcher["writer"]!, writer)
-	return { watcher, state, orchestrator, prepare, writer }
+	return { watcher, state, orchestrator, prepare, writer, failures }
 }
 
 function enqueueBatch(watcher: FileWatcher, path: string, type: "create" | "delete" = "create", files = 1) {
@@ -114,8 +128,8 @@ describe("watcher source-to-state properties", () => {
 	it.each(histories.map((history) => [history] as const))(
 		"keeps trips visible and rejects later work for %j",
 		async (history) => {
-			const { watcher, state, orchestrator, prepare, writer } = setup()
-			await orchestrator["_startWatcher"]()
+			const { watcher, state, orchestrator, prepare, writer, failures: registry } = setup()
+			await orchestrator["_startWatcher"](new AbortController().signal)
 			let failures = 0
 			let open = false
 			try {
@@ -132,7 +146,7 @@ describe("watcher source-to-state properties", () => {
 					expect(prepare.mock.calls.length - before).toBe(open ? 0 : 2)
 					if (!open) failures = failed ? failures + 1 : 0
 					open ||= failures >= 3
-					expect(state.state).toBe(open ? "Error" : "Indexed")
+					expect(state.state).toBe(open ? "Error" : registry.list().length > 0 ? "Standby" : "Indexed")
 					if (open) {
 						expect(state.getCurrentStatus().message).toMatch(/restart|re-run|configuration/i)
 						for (const total of [0, 1]) {
@@ -142,7 +156,7 @@ describe("watcher source-to-state properties", () => {
 					}
 				}
 				// A new subscription resets both the producer and consumer breaker state.
-				await orchestrator["_startWatcher"]()
+				await orchestrator["_startWatcher"](new AbortController().signal)
 				prepare.mockImplementation(async (path) => ({ path, status: "processed_for_batching", newHash: "h" }))
 				writer.replace.mockResolvedValue(false)
 				enqueueBatch(watcher, "/workspace/recovered.ts", "create", 2)
@@ -151,7 +165,7 @@ describe("watcher source-to-state properties", () => {
 				expect(prepare.mock.calls.length).toBe(before + 2)
 				expect(state.state).toBe("Indexed")
 			} finally {
-				orchestrator.stopWatcher()
+				await orchestrator.stopWatcher()
 			}
 		},
 	)
@@ -178,10 +192,10 @@ describe("watcher failure-source properties", () => {
 	it.each(sourceHistories.map((history) => [history] as const))(
 		"counts only shared-service failures and reports one trip for %j",
 		async (history) => {
-			const { watcher, state, orchestrator, prepare, writer } = setup()
+			const { watcher, state, orchestrator, prepare, writer, failures: registry } = setup()
 			const capture = vi.mocked(TelemetryService.instance.captureEvent)
 			capture.mockClear()
-			await orchestrator["_startWatcher"]()
+			await orchestrator["_startWatcher"](new AbortController().signal)
 			let failures = 0
 			let open = false
 			try {
@@ -211,14 +225,14 @@ describe("watcher failure-source properties", () => {
 						else if (outcome !== "idle" && outcome !== "local") failures = 0
 					}
 					open ||= failures >= 3
-					expect(state.state).toBe(open ? "Error" : "Indexed")
+					expect(state.state).toBe(open ? "Error" : registry.list().length > 0 ? "Standby" : "Indexed")
 					expect(watcher["accumulatedEvents"].size).toBe(0)
 					expect(
 						capture.mock.calls.filter(([, props]) => props?.errorType === "circuit_breaker_open"),
 					).toHaveLength(open ? 1 : 0)
 				}
 			} finally {
-				orchestrator.stopWatcher()
+				await orchestrator.stopWatcher()
 			}
 		},
 	)

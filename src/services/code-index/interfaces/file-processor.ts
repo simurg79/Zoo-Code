@@ -82,6 +82,9 @@ export interface IFileWatcher extends vscode.Disposable {
 	/** Fired when a parse fails fatally (timeout, crash or worker exit); the orchestrator ends the attempt. */
 	readonly onParserFatal: vscode.Event<ParserFatalError>
 
+	/** Resolves when every queued batch has finished; a Stop awaits it so no stale write follows a restart. */
+	settled(): Promise<void>
+
 	/**
 	 * Processes a file
 	 * @param filePath Path to the file to process
