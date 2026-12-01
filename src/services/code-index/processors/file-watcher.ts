@@ -44,7 +44,7 @@ export class FileWatcher implements IFileWatcher {
 	private consecutiveFailedBatches = 0
 	private circuitBreakerOpen = false
 	private batchWriteOutcomes: boolean[] = []
-	private batchRemovalFailed = false
+	private batchStorageFailed = false
 
 	private readonly _onDidStartBatchProcessing = new vscode.EventEmitter<string[]>()
 	private readonly _onBatchProgressUpdate = new vscode.EventEmitter<{
@@ -237,7 +237,7 @@ export class FileWatcher implements IFileWatcher {
 	private async removeFile(filePath: string, signal: AbortSignal | undefined): Promise<FileProcessingResult> {
 		if (!this.writer) return { path: filePath, status: "success" }
 		const removed = await this.writer.remove(filePath, signal)
-		if (!removed) this.batchRemovalFailed = true
+		if (!removed) this.batchStorageFailed = true
 		return removed
 			? { path: filePath, status: "success" }
 			: { path: filePath, status: "error", error: new Error(`Failed to remove ${filePath} from the index`) }
@@ -286,6 +286,11 @@ export class FileWatcher implements IFileWatcher {
 		if (result.status !== "processed_for_batching" || !result.newHash || !this.writer) return result
 		const indexed = await this.writer.replace(filePath, result.newHash, result.blocks ?? [], signal)
 		this.batchWriteOutcomes.push(indexed)
+		if (!indexed) {
+			const relativePath = generateRelativeFilePath(filePath, this.workspacePath)
+			const failure = this.failures.list().find((entry) => entry.path === relativePath)
+			if (failure?.activity === "delete" || failure?.activity === "upsert") this.batchStorageFailed = true
+		}
 		return indexed
 			? { path: filePath, status: "success" }
 			: { path: filePath, status: "error", error: new Error(`Failed to index ${filePath}`) }
@@ -297,7 +302,7 @@ export class FileWatcher implements IFileWatcher {
 	): Promise<void> {
 		const batchResults: FileProcessingResult[] = []
 		this.batchWriteOutcomes = []
-		this.batchRemovalFailed = false
+		this.batchStorageFailed = false
 		const totalFilesInBatch = eventsToProcess.size
 		let processedCountInBatch = 0
 		this._onBatchProgressUpdate.fire({
@@ -347,11 +352,11 @@ export class FileWatcher implements IFileWatcher {
 		}
 	}
 
-	// A failed removal is a storage failure at any batch size. One failed write may be a rejected input,
-	// so writes fail a batch only when two or more all failed. Read and parse errors never count.
+	// A failed delete or upsert is a storage failure at any batch size. One failed embed may be a rejected
+	// input, so writes fail a batch only when two or more all failed. Read and parse errors never count.
 	private updateCircuitBreaker(): void {
 		const outcomes = this.batchWriteOutcomes
-		if (this.batchRemovalFailed || (outcomes.length >= 2 && outcomes.every((ok) => !ok))) {
+		if (this.batchStorageFailed || (outcomes.length >= 2 && outcomes.every((ok) => !ok))) {
 			this.consecutiveFailedBatches++
 		} else if (outcomes.length > 0) {
 			this.consecutiveFailedBatches = 0

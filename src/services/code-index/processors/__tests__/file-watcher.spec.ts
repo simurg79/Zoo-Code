@@ -702,30 +702,75 @@ describe("FileWatcher", () => {
 			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(calls)
 		})
 
-		it("counts a single failed removal as a storage failure", async () => {
+		it.each([
+			{ name: "removal on a delete event", type: "delete" as const, missing: false },
+			{ name: "removal on a change event that finds the file missing", type: "change" as const, missing: true },
+			{ name: "upsert", type: "create" as const, missing: false },
+		])("counts a single failed $name as a storage failure", async ({ type, missing }) => {
 			await fileWatcher.initialize()
-			mockVectorStore.deletePointsByFilePath.mockRejectedValue(new Error("Vector store unavailable"))
-			for (let index = 0; index < 3; index++) {
-				const summary = await runBatch(`/mock/workspace/src/deleted-${index}.ts`, "delete", 1)
-				expect(summary.circuitBreakerOpen).toBe(index === 2)
+			const storageError = new Error("Vector store unavailable")
+			mockVectorStore.deletePointsByFilePath.mockRejectedValue(storageError)
+			mockVectorStore.upsertPoints.mockRejectedValue(storageError)
+			const prepare = missing
+				? vi
+						.spyOn(FilePreparation.prototype, "prepareFile")
+						.mockImplementation(async (filePath) => ({ path: filePath, status: "missing" }))
+				: undefined
+			try {
+				for (let index = 0; index < 3; index++) {
+					const filePath = `/mock/workspace/src/s-${index}.ts`
+					const batchPromise = waitForNextBatch()
+					await (type === "delete" ? mockOnDidDelete : type === "change" ? mockOnDidChange : mockOnDidCreate)(
+						{
+							fsPath: filePath,
+						},
+					)
+					await vi.advanceTimersByTimeAsync(60_000)
+					const summary = await batchPromise
+					expect(summary.processedFiles).toEqual([
+						expect.objectContaining({ path: filePath, status: "error" }),
+					])
+					expect(summary.circuitBreakerOpen).toBe(index === 2)
+				}
+			} finally {
+				prepare?.mockRestore()
 			}
 		})
 
 		it.each([
-			{ name: "a single failed write", files: 1, mixed: false },
+			{ name: "a single failed embed", files: 1, mixed: false },
 			{ name: "a batch with one successful write", files: 2, mixed: true },
 		])("does not count $name", async ({ files, mixed }) => {
 			await fileWatcher.initialize()
+			// The peer file fails by input, so each mixed batch has exactly one success and one error.
+			const parse = vi.spyOn(parser, "parseFile").mockImplementation(async (filePath: string) => [
+				{
+					file_path: filePath,
+					identifier: null,
+					type: "function",
+					content: filePath,
+					start_line: 1,
+					end_line: 1,
+					fileHash: "h",
+					segmentHash: `segment-${filePath}`,
+				},
+			])
 			mockEmbedder.createEmbeddings.mockImplementation(async (texts: string[]) => {
-				if (mixed && mockEmbedder.createEmbeddings.mock.calls.length % 2 === 0) {
+				if (mixed && !texts.some((text) => text.endsWith(".peer.ts"))) {
 					return { embeddings: texts.map(() => [0.1]) }
 				}
 				throw new Error("rejected input")
 			})
-			for (let index = 0; index < 4; index++) {
-				expect((await runBatch(`/mock/workspace/src/f-${index}.ts`, "create", files)).circuitBreakerOpen).toBe(
-					false,
-				)
+			try {
+				for (let index = 0; index < 4; index++) {
+					const filePath = `/mock/workspace/src/f-${index}.ts`
+					const summary = await runBatch(filePath, "create", files)
+					expect(summary.circuitBreakerOpen).toBe(false)
+					const statuses = summary.processedFiles.map((result) => result.status).sort()
+					expect(statuses).toEqual(mixed ? ["error", "success"] : ["error"])
+				}
+			} finally {
+				parse.mockRestore()
 			}
 		})
 
