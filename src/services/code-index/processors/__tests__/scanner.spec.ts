@@ -786,9 +786,10 @@ describe("DirectoryScanner", () => {
 		})
 
 		it.each([
-			["a fatal parse", false],
-			["a stop", true],
-		])("stays pending until an in-flight write settles after %s", async (_label, stop) => {
+			["a fatal parse", false, true],
+			["a stop", true, false],
+			["a stop with a fatal parse", true, true],
+		])("stays pending until an in-flight write settles after %s", async (_label, stop, fatalParse) => {
 			const controller = new AbortController()
 			let releaseUpsert: () => void = () => {}
 			let upsertStarted: () => void = () => {}
@@ -811,11 +812,9 @@ describe("DirectoryScanner", () => {
 			mockCodeParser.parseFile.mockImplementation(async (filePath: string) => {
 				if (filePath === "test/file1.js") return [block]
 				await started
-				if (stop) {
-					controller.abort()
-					return []
-				}
-				throw fatal
+				if (stop) controller.abort()
+				if (fatalParse) throw fatal
+				return []
 			})
 			let settled = false
 			const scan = scanner
@@ -823,17 +822,20 @@ describe("DirectoryScanner", () => {
 				.catch((error: unknown) => error)
 				.finally(() => (settled = true))
 
-			await started
-			await new Promise((resolve) => setTimeout(resolve, 10))
-			expect(settled).toBe(false)
-			releaseUpsert()
-			const outcome = await scan
-			if (stop) {
-				expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
-			} else {
-				expect(outcome).toBe(fatal)
-				expect(mockCacheManager.updateHash).toHaveBeenCalledWith("test/file1.js", expect.any(String))
+			try {
+				await started
+				await new Promise<void>((resolve) => setImmediate(resolve))
+				expect(controller.signal.aborted).toBe(stop)
+				expect(settled).toBe(false)
+			} finally {
+				releaseUpsert()
+				await scan
 			}
+			const outcome = await scan
+			if (fatalParse) expect(outcome).toBe(fatal)
+			else expect(outcome).toMatchObject({ stats: { processed: 2, skipped: 0 }, totalBlockCount: 1 })
+			if (stop) expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+			else expect(mockCacheManager.updateHash).toHaveBeenCalledWith("test/file1.js", expect.any(String))
 		})
 
 		it("should not process deleted files when signal is aborted", async () => {
