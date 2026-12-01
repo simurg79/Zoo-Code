@@ -166,6 +166,9 @@ describe("CodeIndexOrchestrator", () => {
 		expect(events).toEqual(["incomplete", "scan", "watcher", "complete"])
 		expect(context.orchestrator.state).toBe("Indexed")
 		expect(context.fileWatcher.initialize).toHaveBeenCalledWith(expect.any(AbortSignal))
+		const signal = context.fileWatcher.initialize.mock.calls[0][0]
+		expect(context.vectorStore.initialize).toHaveBeenCalledExactlyOnceWith(signal)
+		expect(context.scanner.scanDirectory.mock.calls[0][4]).toBe(signal)
 	})
 
 	it("completes a scan with file failures as idle partial (Standby), without marking it complete", async () => {
@@ -184,6 +187,31 @@ describe("CodeIndexOrchestrator", () => {
 		context.failures.clear("a.ts", "h")
 		expect(context.orchestrator.state).toBe("Indexed")
 	})
+
+	it.each([false, true])(
+		"keeps a write failure partial without an error callback (incremental: %s)",
+		async (incremental) => {
+			const context = setup()
+			context.vectorStore.hasIndexedData.mockResolvedValue(incremental)
+			context.scanner.scanDirectory.mockImplementation(async (_directory, _onError, onIndexed, onParsed) => {
+				context.failures.renew("write.ts", "hash")
+				context.failures.record("write.ts", "hash", "upsert", "upsert failed", 3, "exhausted")
+				onParsed?.(1)
+				onIndexed?.(0)
+				return { stats: { processed: 1, skipped: 0 }, totalBlockCount: 1 }
+			})
+
+			await context.orchestrator.startIndexing()
+
+			expect(context.orchestrator.state).toBe("Standby")
+			expect(context.stateManager.setSystemState).toHaveBeenLastCalledWith(
+				"Standby",
+				"embeddings:orchestrator.indexingFilesFailed",
+			)
+			expect(context.vectorStore.markIndexingComplete).not.toHaveBeenCalled()
+			expect(context.fileWatcher.initialize).toHaveBeenCalledOnce()
+		},
+	)
 
 	describe("watcher batch final state", () => {
 		function progressSetup() {

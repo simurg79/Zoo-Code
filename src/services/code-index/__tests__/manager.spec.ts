@@ -681,18 +681,18 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			}
 
 			// The vscode mock has no fs; a missing cache is the only empty-cache case under D8.
-			vi.spyOn(CacheManager.prototype, "initialize").mockResolvedValue(undefined)
+			const initializeSpy = vi.spyOn(CacheManager.prototype, "initialize").mockResolvedValue(undefined)
+			try {
+				await manager.setWorkspaceEnabled(true)
+				// This double provides only the settings and secrets methods used during initialization.
+				await manager.initialize(mockContextProxy as unknown as ContextProxy)
 
-			// Enable workspace indexing before re-initialization
-			await manager.setWorkspaceEnabled(true)
-
-			// Re-initialize
-			await manager.initialize(mockContextProxy as any)
-
-			// Assert - manager should be initialized again
-			expect(manager.isInitialized).toBe(true)
-			expect(mockServiceFactoryInstance.createServices).toHaveBeenCalled()
-			expect(mockServiceFactoryInstance.validateEmbedder).not.toHaveBeenCalled()
+				expect(manager.isInitialized).toBe(true)
+				expect(mockServiceFactoryInstance.createServices).toHaveBeenCalled()
+				expect(mockServiceFactoryInstance.validateEmbedder).not.toHaveBeenCalled()
+			} finally {
+				initializeSpy.mockRestore()
+			}
 		})
 
 		it("should be safe to call when not in error state (idempotent)", async () => {
@@ -815,11 +815,12 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 					expect(manager["_cacheManager"]).toBeUndefined()
 					await start()
 					expect(manager["_stateManager"].setSystemState).toHaveBeenCalledWith("Error", readError.message)
-					// Prototype spy: a leaked start from an earlier case can add calls, so assert this manager's state.
+					expect(initializeSpy).toHaveBeenCalledOnce()
 					expect(manager["_cacheManager"]).toBeUndefined()
 					expect(recreateServicesMock).not.toHaveBeenCalled()
 
 					await start()
+					expect(initializeSpy).toHaveBeenCalledTimes(2)
 					expect(manager["_cacheManager"]).toBeInstanceOf(CacheManager)
 					expect(recreateServicesMock).toHaveBeenCalledOnce()
 				} finally {
