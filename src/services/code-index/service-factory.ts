@@ -90,7 +90,9 @@ export class CodeIndexServiceFactory {
 			cacheManager,
 			ignoreInstance,
 			rooIgnoreController,
+			failureRegistry: this.failureRegistry,
 			pacers: this.pacers,
+			parser,
 		})
 
 		return {

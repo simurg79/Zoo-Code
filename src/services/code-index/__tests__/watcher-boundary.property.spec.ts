@@ -6,12 +6,14 @@ import { CodeIndexStateManager } from "../state-manager"
 import type { CodeIndexConfigManager } from "../config-manager"
 import type { CacheManager } from "../cache-manager"
 import type { DirectoryScanner } from "../processors"
-import type { FileProcessingResult, IVectorStore } from "../interfaces"
+import type { FileProcessingResult, ICodeParser, IEmbedder, IVectorStore } from "../interfaces"
+import { FileFailureRegistry } from "../file-failure-registry"
+import { ProviderPacerRegistry } from "../provider-pacer"
 import { TelemetryService } from "@roo-code/telemetry"
 import { makeUri } from "../../../test-utils/vscode"
 
 vi.mock("../processors/parser", () => ({ codeParser: {} }))
-vi.mock("../processors/file-preparation", () => ({ FilePreparation: class {} }))
+vi.mock("../processors/file-preparation", () => ({ FilePreparation: class {}, SKIP_UNCHANGED: "unchanged" }))
 vi.mock("../../../core/ignore/RooIgnoreController", () => ({ RooIgnoreController: class {} }))
 vi.mock("@roo-code/telemetry", () => ({ TelemetryService: { instance: { captureEvent: vi.fn() } } }))
 vi.mock("vscode", () => {
@@ -49,7 +51,14 @@ vi.mock("vscode", () => {
 function setup() {
 	// These doubles provide only the members used by watcher startup and the no-upsert batches below.
 	const config = { isFeatureConfigured: true } as CodeIndexConfigManager
-	const cache = {} as CacheManager
+	const cache = { getHash: () => undefined } as unknown as CacheManager // getHash is the only member a skip reads.
+	const embedder: IEmbedder = {
+		rateLimitScope: "openai",
+		createEmbeddings: vi.fn(),
+		validateConfiguration: vi.fn(),
+		embedderInfo: { name: "openai" },
+	}
+	const parser: ICodeParser = { parseFile: vi.fn() }
 	const store = {
 		rateLimitScope: "qdrant",
 		initialize: vi.fn<IVectorStore["initialize"]>(),
@@ -66,11 +75,27 @@ function setup() {
 	} satisfies IVectorStore
 	const scanner = {} as DirectoryScanner
 	const context = {} as vscode.ExtensionContext
-	const watcher = new FileWatcher("/workspace", context, cache, undefined, store, undefined, undefined, 60)
+	const watcher = new FileWatcher(
+		"/workspace",
+		context,
+		cache,
+		embedder,
+		store,
+		undefined,
+		undefined,
+		60,
+		new FileFailureRegistry(),
+		new ProviderPacerRegistry(),
+		parser,
+	)
 	const state = new CodeIndexStateManager()
 	const orchestrator = new CodeIndexOrchestrator(config, state, "/workspace", cache, store, scanner, watcher)
-	const prepare = vi.spyOn(watcher, "processFile")
-	return { watcher, state, orchestrator, prepare, store }
+	const prepare = vi.fn<(path: string) => Promise<FileProcessingResult>>()
+	watcher["filePreparation"].prepareFile = prepare
+	// The writer's boolean result is the shared-service outcome the breaker counts.
+	const writer = { replace: vi.fn(async () => true), remove: vi.fn(async () => true) }
+	Object.assign(watcher["writer"]!, writer)
+	return { watcher, state, orchestrator, prepare, writer }
 }
 
 function enqueueBatch(watcher: FileWatcher, path: string, type: "create" | "delete" = "create", files = 1) {
@@ -89,7 +114,7 @@ describe("watcher source-to-state properties", () => {
 	it.each(histories.map((history) => [history] as const))(
 		"keeps trips visible and rejects later work for %j",
 		async (history) => {
-			const { watcher, state, orchestrator, prepare } = setup()
+			const { watcher, state, orchestrator, prepare, writer } = setup()
 			await orchestrator["_startWatcher"]()
 			let failures = 0
 			let open = false
@@ -97,10 +122,10 @@ describe("watcher source-to-state properties", () => {
 				for (const [index, failed] of history.entries()) {
 					prepare.mockImplementation(async (path) => ({
 						path,
-						status: failed ? "local_error" : "processed_for_batching",
-						pointsToUpsert: [],
-						embeddingOutcome: failed ? "failure" : "success",
+						status: "processed_for_batching",
+						newHash: "h",
 					}))
+					writer.replace.mockResolvedValue(!failed)
 					const before = prepare.mock.calls.length
 					enqueueBatch(watcher, `/workspace/${index}.ts`, "create", 2)
 					await watcher["triggerBatchProcessing"]()
@@ -118,11 +143,8 @@ describe("watcher source-to-state properties", () => {
 				}
 				// A new subscription resets both the producer and consumer breaker state.
 				await orchestrator["_startWatcher"]()
-				prepare.mockImplementation(async (path) => ({
-					path,
-					status: "local_error",
-					embeddingOutcome: "failure",
-				}))
+				prepare.mockImplementation(async (path) => ({ path, status: "processed_for_batching", newHash: "h" }))
+				writer.replace.mockResolvedValue(false)
 				enqueueBatch(watcher, "/workspace/recovered.ts", "create", 2)
 				const before = prepare.mock.calls.length
 				await watcher["triggerBatchProcessing"]()
@@ -156,7 +178,7 @@ describe("watcher failure-source properties", () => {
 	it.each(sourceHistories.map((history) => [history] as const))(
 		"counts only shared-service failures and reports one trip for %j",
 		async (history) => {
-			const { watcher, state, orchestrator, prepare, store } = setup()
+			const { watcher, state, orchestrator, prepare, writer } = setup()
 			const capture = vi.mocked(TelemetryService.instance.captureEvent)
 			capture.mockClear()
 			await orchestrator["_startWatcher"]()
@@ -167,19 +189,16 @@ describe("watcher failure-source properties", () => {
 					const path = `/workspace/${index}.ts`
 					prepare.mockImplementation(async (filePath): Promise<FileProcessingResult> => {
 						if (outcome === "idle" || (outcome === "embeddingSkipped" && filePath.endsWith("peer-2.ts"))) {
-							return { path: filePath, status: "skipped" }
+							return { path: filePath, status: "skipped", reason: "unchanged" }
 						}
-						if (outcome === "local") return { path: filePath, status: "local_error" }
-						const succeeded =
-							outcome === "success" || (outcome === "mixed" && filePath.endsWith("peer-1.ts"))
-						return {
-							path: filePath,
-							status: succeeded ? "processed_for_batching" : "local_error",
-							pointsToUpsert: [],
-							embeddingOutcome: succeeded ? "success" : "failure",
-						}
+						if (outcome === "local") return { path: filePath, status: "local_error", activity: "read" }
+						return { path: filePath, status: "processed_for_batching", newHash: "h" }
 					})
-					vi.mocked(store.deletePointsByMultipleFilePaths).mockRejectedValue(new Error("Store unavailable"))
+					writer.replace.mockImplementation(
+						async (...args: unknown[]) =>
+							outcome === "success" || (outcome === "mixed" && String(args[0]).endsWith("peer-1.ts")),
+					)
+					writer.remove.mockResolvedValue(false)
 					const files =
 						outcome === "embeddingSkipped" ? 3 : outcome === "embedding" || outcome === "mixed" ? 2 : 1
 					enqueueBatch(watcher, path, outcome === "delete" ? "delete" : "create", files)

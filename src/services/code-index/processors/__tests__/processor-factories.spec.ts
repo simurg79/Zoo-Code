@@ -89,7 +89,9 @@ describe("processor factories", () => {
 				options.ignoreInstance,
 				undefined,
 				batchSize,
+				options.failureRegistry,
 				options.pacers,
+				options.parser,
 			)
 			expect(vscode.workspace.getConfiguration).toHaveBeenCalledWith(Package.name)
 			expect(configuration.get).toHaveBeenCalledWith("codeIndex.embeddingBatchSize", BATCH_SEGMENT_THRESHOLD)
@@ -186,6 +188,7 @@ describe("processor factories", () => {
 		expect(vi.mocked(FileWatcher).mock.calls[0][2]).toBe(watcherCache)
 		expect(vi.mocked(FileWatcher).mock.calls[0][0]).toBe(options.workspacePath)
 		expect(vi.mocked(DirectoryScanner).mock.calls[0][6]).toBe(options.failureRegistry)
+		expect(vi.mocked(FileWatcher).mock.calls[0].slice(8)).toEqual([options.failureRegistry, pacers, codeParser])
 	})
 
 	it("does not create services when indexing is not configured", () => {

@@ -1,24 +1,29 @@
 // npx vitest services/code-index/processors/__tests__/file-watcher.spec.ts
 
+import nodePath from "path"
 import * as vscode from "vscode"
 
-import { FileWatcher } from "../file-watcher"
-import { FilePreparation } from "../file-preparation"
 import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
-import { codeParser, ParserLoadError } from "../parser"
-import type { BatchProcessingSummary, FileProcessingResult } from "../../interfaces"
+import { FileWatcher } from "../file-watcher"
+import { FilePreparation, SKIP_UNCHANGED } from "../file-preparation"
+import { FileFailureRegistry } from "../../file-failure-registry"
+import { ProviderPacerRegistry } from "../../provider-pacer"
+import { ParserFatalError } from "../../parser-errors"
+import type { BatchProcessingSummary, ICodeParser } from "../../interfaces"
 
 import { clearAllMocks } from "../../../../test-utils/reset"
 
 // Mock TelemetryService
-vi.mock("@roo-code/telemetry", () => ({
+vi.mock("../../../../../packages/telemetry/src/TelemetryService", () => ({
 	TelemetryService: {
 		instance: {
 			captureEvent: vi.fn(),
 		},
 	},
 }))
+
+vi.mock("@roo-code/telemetry", () => ({ TelemetryService: { instance: { captureEvent: vi.fn() } } }))
 
 // Mock dependencies
 vi.mock("../../cache-manager")
@@ -30,19 +35,21 @@ vi.mock("../../../core/ignore/RooIgnoreController", () => ({
 	}),
 }))
 vi.mock("ignore")
-vi.mock("../parser", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../parser")>()),
-	codeParser: {
-		parseFile: vi.fn().mockImplementation(async (filePath: string) => [
-			{
-				file_path: filePath,
-				content: "test content",
-				start_line: 1,
-				end_line: 1,
-			},
-		]),
-	},
-}))
+
+const parser: ICodeParser = {
+	parseFile: async (filePath: string) => [
+		{
+			file_path: filePath,
+			identifier: null,
+			type: "function",
+			content: "test content",
+			start_line: 1,
+			end_line: 1,
+			fileHash: "h",
+			segmentHash: `segment-${filePath}`,
+		},
+	],
+}
 
 const createMockEventEmitter = () => {
 	const listeners = new Set<(event: any) => void>()
@@ -159,11 +166,12 @@ describe("FileWatcher", () => {
 		}
 
 		mockEmbedder = {
-			createEmbeddings: vi.fn().mockResolvedValue({ embeddings: [[0.1, 0.2, 0.3]] }),
 			rateLimitScope: "openai:1",
+			createEmbeddings: vi.fn().mockResolvedValue({ embeddings: [[0.1, 0.2, 0.3]] }),
 		}
 
 		mockVectorStore = {
+			rateLimitScope: "qdrant:1",
 			upsertPoints: vi.fn().mockResolvedValue(undefined),
 			deletePointsByFilePath: vi.fn().mockResolvedValue(undefined),
 			deletePointsByMultipleFilePaths: vi.fn().mockResolvedValue(undefined),
@@ -180,6 +188,11 @@ describe("FileWatcher", () => {
 			mockEmbedder,
 			mockVectorStore,
 			mockIgnoreInstance,
+			undefined,
+			undefined,
+			new FileFailureRegistry(),
+			new ProviderPacerRegistry(),
+			parser,
 		)
 	})
 
@@ -202,7 +215,8 @@ describe("FileWatcher", () => {
 			expect(prepare).toHaveBeenNthCalledWith(1, path)
 			expect(result).toBe(await prepare.mock.results[0].value)
 			expect(result.status).toBe("processed_for_batching")
-			expect(result.pointsToUpsert).toHaveLength(1)
+			expect(result.blocks).toHaveLength(1)
+			expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
 			expect(vscode.workspace.fs.stat).toHaveBeenCalledWith(vscode.Uri.file(path))
 			expect(vscode.workspace.fs.readFile).toHaveBeenCalledWith(vscode.Uri.file(path))
 			const secondPath = "/mock/workspace/src/second.ts"
@@ -219,29 +233,6 @@ describe("FileWatcher", () => {
 		} finally {
 			prepare.mockRestore()
 		}
-	})
-
-	it("reports a parser load failure as local_error and processes the next file", async () => {
-		await fileWatcher.initialize()
-		const failure = new ParserLoadError("ts", new Error("grammar unavailable"))
-		const failedPath = "/mock/workspace/src/failed.ts"
-		const healthyPath = "/mock/workspace/src/healthy.ts"
-		vi.mocked(codeParser.parseFile).mockRejectedValueOnce(failure)
-		const batchPromise = waitForNextBatch()
-
-		await mockOnDidCreate({ fsPath: failedPath })
-		await mockOnDidCreate({ fsPath: healthyPath })
-		await flushBatch()
-		const summary = await batchPromise
-
-		expect(summary.processedFiles).toHaveLength(2)
-		expect(summary.processedFiles).toContainEqual({ path: failedPath, status: "local_error", error: failure })
-		expect(summary.processedFiles).toContainEqual(expect.objectContaining({ path: healthyPath, status: "success" }))
-		expect(summary.circuitBreakerOpen).toBe(false)
-		expect(mockEmbedder.createEmbeddings).toHaveBeenCalledExactlyOnceWith(["test content"])
-		expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith(healthyPath, expect.any(String))
-		expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
-		expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
 	})
 
 	describe("file filtering", () => {
@@ -321,13 +312,13 @@ describe("FileWatcher", () => {
 			expect(skippedPaths).toContain("/mock/workspace/dist/bundle.js")
 		})
 
-		it("should batch delete events after the debounce window", async () => {
+		it("should remove deleted files after the debounce window", async () => {
 			// Initialize the file watcher
 			await fileWatcher.initialize()
 
 			const deletedFiles: string[] = []
-			mockVectorStore.deletePointsByMultipleFilePaths.mockImplementation(async (filePaths: string[]) => {
-				deletedFiles.push(...filePaths)
+			mockVectorStore.deletePointsByFilePath.mockImplementation(async (filePath: string) => {
+				deletedFiles.push(filePath)
 			})
 			const batchPromise = waitForNextBatch()
 
@@ -387,272 +378,384 @@ describe("FileWatcher", () => {
 		})
 	})
 
+	describe("failures and removals", () => {
+		const path = "/mock/workspace/src/file.ts"
+
+		function watcherWithRegistry() {
+			const failures = new FileFailureRegistry()
+			fileWatcher.dispose()
+			fileWatcher = new FileWatcher(
+				"/mock/workspace",
+				mockContext,
+				mockCacheManager,
+				mockEmbedder,
+				mockVectorStore,
+				mockIgnoreInstance,
+				undefined,
+				undefined,
+				failures,
+				new ProviderPacerRegistry(),
+				parser,
+			)
+			return failures
+		}
+
+		async function runChange() {
+			await fileWatcher.initialize()
+			const batchPromise = waitForNextBatch()
+			await mockOnDidChange({ fsPath: path })
+			await flushBatch()
+			return batchPromise
+		}
+
+		it("CI-FW-01: a missing result routes to removeFile", async () => {
+			const failures = watcherWithRegistry()
+			vi.spyOn(FilePreparation.prototype, "prepareFile").mockResolvedValueOnce({ path, status: "missing" })
+			const summary = await runChange()
+			expect(mockVectorStore.deletePointsByFilePath).toHaveBeenCalledWith(path)
+			expect(mockCacheManager.deleteHash).toHaveBeenCalledWith(path)
+			expect(summary.processedFiles).toEqual([{ path, status: "success" }])
+			expect(failures.list()).toEqual([])
+		})
+
+		it.each(["read", "parse"] as const)(
+			"CI-FW-02: a local_error is recorded with the result's activity %s",
+			async (activity) => {
+				const failures = watcherWithRegistry()
+				vi.spyOn(FilePreparation.prototype, "prepareFile").mockResolvedValueOnce({
+					path,
+					status: "local_error",
+					activity,
+					error: new Error("bad"),
+				})
+				await runChange()
+				expect(failures.list()).toEqual([
+					expect.objectContaining({ path: nodePath.normalize("src/file.ts"), activity, reason: "bad" }),
+				])
+				expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+			},
+		)
+
+		it("CI-FW-04: a ParserFatalError records awaiting-retry and fires onParserFatal once", async () => {
+			const failures = watcherWithRegistry()
+			const fatal = new ParserFatalError("timeout", path, "no reply")
+			const onFatal = vi.fn()
+			fileWatcher.onParserFatal(onFatal)
+			vi.spyOn(FilePreparation.prototype, "prepareFile").mockResolvedValueOnce({
+				path,
+				status: "local_error",
+				activity: "parse",
+				error: fatal,
+			})
+			await runChange()
+			expect(failures.list()).toEqual([
+				expect.objectContaining({
+					path: nodePath.normalize("src/file.ts"),
+					activity: "parse",
+					state: "awaiting-retry",
+				}),
+			])
+			expect(failures.hasAwaitingRetry()).toBe(true)
+			expect(onFatal).toHaveBeenCalledExactlyOnceWith(fatal)
+			expect(TelemetryService.instance.captureEvent).not.toHaveBeenCalled()
+		})
+
+		it("CI-FW-04: an AbortError from a closed parse session records nothing", async () => {
+			const failures = watcherWithRegistry()
+			const onFatal = vi.fn()
+			fileWatcher.onParserFatal(onFatal)
+			vi.spyOn(FilePreparation.prototype, "prepareFile").mockResolvedValueOnce({
+				path,
+				status: "local_error",
+				activity: "parse",
+				error: Object.assign(new Error("Parsing stopped"), { name: "AbortError" }),
+			})
+			await runChange()
+			expect(failures.list()).toEqual([])
+			expect(onFatal).not.toHaveBeenCalled()
+			expect(TelemetryService.instance.captureEvent).not.toHaveBeenCalled()
+		})
+
+		it("sends one telemetry event for a nonfatal parse failure and none for a read failure", async () => {
+			watcherWithRegistry()
+			const parseFailure = new Error("bad")
+			const readFailure = new Error("busy")
+			vi.spyOn(FilePreparation.prototype, "prepareFile")
+				.mockResolvedValueOnce({ path, status: "local_error", activity: "parse", error: parseFailure })
+				.mockResolvedValueOnce({ path, status: "local_error", activity: "read", error: readFailure })
+			const parseSummary = await runChange()
+			expect(parseSummary.processedFiles).toEqual([
+				{ path, status: "local_error", activity: "parse", error: parseFailure },
+			])
+			expect(TelemetryService.instance.captureEvent).toHaveBeenCalledExactlyOnceWith(
+				TelemetryEventName.CODE_INDEX_ERROR,
+				{ error: "Parse failed", location: "FileWatcher.indexFile" },
+			)
+			const batchPromise = waitForNextBatch()
+			await mockOnDidChange({ fsPath: path })
+			await flushBatch()
+			const readSummary = await batchPromise
+			expect(readSummary.processedFiles).toEqual([
+				{ path, status: "local_error", activity: "read", error: readFailure },
+			])
+			expect(TelemetryService.instance.captureEvent).toHaveBeenCalledOnce()
+		})
+
+		it("passes the batch's session signal to preparation so the parse is bound to that session", async () => {
+			watcherWithRegistry()
+			const prepare = vi
+				.spyOn(FilePreparation.prototype, "prepareFile")
+				.mockResolvedValueOnce({ path, status: "skipped", reason: SKIP_UNCHANGED })
+			const controller = new AbortController()
+			await fileWatcher.initialize(controller.signal)
+			const batchPromise = waitForNextBatch()
+			await mockOnDidChange({ fsPath: path })
+			await flushBatch()
+			await batchPromise
+			expect(prepare).toHaveBeenCalledExactlyOnceWith(path, controller.signal)
+		})
+
+		it("CI-FW-02: prepared blocks are passed to the writer, which embeds and stores the hash", async () => {
+			watcherWithRegistry()
+			const blocks = [
+				{
+					file_path: path,
+					identifier: null,
+					type: "function",
+					start_line: 1,
+					end_line: 2,
+					content: "code",
+					fileHash: "h",
+					segmentHash: "s",
+				},
+			]
+			vi.spyOn(FilePreparation.prototype, "prepareFile").mockResolvedValueOnce({
+				path,
+				status: "processed_for_batching",
+				newHash: "h",
+				blocks,
+			})
+			const summary = await runChange()
+			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledWith(["code"])
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(1)
+			expect(mockCacheManager.updateHash).toHaveBeenCalledWith(path, "h")
+			expect(summary.processedFiles).toEqual([{ path, status: "success" }])
+		})
+
+		it("runs a later delete batch only after an earlier change batch finishes", async () => {
+			watcherWithRegistry()
+			await fileWatcher.initialize()
+			const order: string[] = []
+			let finishUpsert!: () => void
+			mockVectorStore.upsertPoints.mockImplementation(
+				() =>
+					new Promise<void>((resolve) => {
+						finishUpsert = () => {
+							order.push("upsert")
+							resolve()
+						}
+					}),
+			)
+			mockVectorStore.deletePointsByFilePath.mockImplementation(async () => void order.push("delete"))
+			mockCacheManager.getHash.mockReturnValue(undefined)
+			mockCacheManager.updateHash.mockImplementation(() => void order.push("hash"))
+			mockCacheManager.deleteHash.mockImplementation(() => void order.push("unhash"))
+			await mockOnDidChange({ fsPath: path })
+			await flushBatch()
+			await mockOnDidDelete({ fsPath: path })
+			await flushBatch()
+			expect(order).toEqual([])
+			finishUpsert()
+			await vi.advanceTimersByTimeAsync(0)
+			// The delete wins: its points and hash removal come after the change's writes.
+			expect(order).toEqual(["upsert", "hash", "delete", "unhash"])
+		})
+
+		it("clears a stale read failure when the content is unchanged", async () => {
+			const failures = watcherWithRegistry()
+			const relativePath = nodePath.normalize("src/file.ts")
+			failures.renew(relativePath, "unread")
+			failures.record(relativePath, "unread", "read", "busy", 1, "exhausted")
+			vi.spyOn(FilePreparation.prototype, "prepareFile").mockResolvedValueOnce({
+				path,
+				status: "skipped",
+				reason: "File has not changed",
+			})
+			await runChange()
+			expect(failures.list()).toEqual([])
+			expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			{ reason: "File is too large", hash: "h", failed: false, removed: true },
+			{ reason: "File is ignored by .rooignore or .gitignore", hash: "h", failed: false, removed: true },
+			{ reason: "File is too large", hash: undefined, failed: true, removed: true },
+			{ reason: "File is too large", hash: undefined, failed: false, removed: false },
+		])(
+			"a change skipped as $reason (hash $hash, failure entry $failed) removes points: $removed",
+			async ({ reason, hash, failed, removed }) => {
+				const failures = watcherWithRegistry()
+				const relativePath = nodePath.normalize("src/file.ts")
+				if (failed) {
+					failures.renew(relativePath, "h0")
+					failures.record(relativePath, "h0", "upsert", "down", 3, "exhausted")
+				}
+				mockCacheManager.getHash.mockReturnValue(hash)
+				vi.spyOn(FilePreparation.prototype, "prepareFile").mockResolvedValueOnce({
+					path,
+					status: "skipped",
+					reason,
+				})
+				const summary = await runChange()
+				if (removed) {
+					expect(mockVectorStore.deletePointsByFilePath).toHaveBeenCalledExactlyOnceWith(path)
+					expect(mockCacheManager.deleteHash).toHaveBeenCalledExactlyOnceWith(path)
+					expect(summary.processedFiles).toEqual([{ path, status: "success" }])
+				} else {
+					expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
+					expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+					expect(summary.processedFiles).toEqual([{ path, status: "skipped", reason }])
+				}
+				expect(failures.list()).toEqual([])
+				expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+			},
+		)
+
+		it("writes nothing after the session signal aborts", async () => {
+			watcherWithRegistry()
+			const controller = new AbortController()
+			await fileWatcher.initialize(controller.signal)
+			controller.abort()
+			await mockOnDidChange({ fsPath: path })
+			await flushBatch()
+			expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+		})
+
+		it("fires no batch-finished or progress events for a batch whose session was stopped", async () => {
+			watcherWithRegistry()
+			const controller = new AbortController()
+			await fileWatcher.initialize(controller.signal)
+			await mockOnDidChange({ fsPath: path })
+			const finished = vi.fn()
+			const progress = vi.fn()
+			fileWatcher.onDidFinishBatchProcessing(finished)
+			fileWatcher.onBatchProgressUpdate(progress)
+			controller.abort()
+			await flushBatch()
+			expect(finished).not.toHaveBeenCalled()
+			expect(progress).not.toHaveBeenCalledWith(expect.objectContaining({ processedInBatch: 1 }))
+		})
+
+		it("fires no processed-file progress when the session stops while a chunk is in flight", async () => {
+			watcherWithRegistry()
+			const controller = new AbortController()
+			let releasePrepare: () => void = () => {}
+			vi.spyOn(FilePreparation.prototype, "prepareFile").mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						releasePrepare = () =>
+							resolve({ path, status: "local_error", activity: "read", error: new Error("x") })
+					}),
+			)
+			await fileWatcher.initialize(controller.signal)
+			const progress = vi.fn()
+			fileWatcher.onBatchProgressUpdate(progress)
+			await mockOnDidChange({ fsPath: path })
+			await flushBatch()
+			expect(progress).toHaveBeenCalledWith(expect.objectContaining({ processedInBatch: 0, totalInBatch: 1 }))
+			controller.abort()
+			releasePrepare()
+			await vi.advanceTimersByTimeAsync(0)
+			expect(progress).not.toHaveBeenCalledWith(expect.objectContaining({ processedInBatch: 1 }))
+		})
+	})
+
 	describe("per-workspace circuit breaker", () => {
-		/** Queue file events, flush the debounce window, and wait for the batch to finish. */
-		const runBatch = async (filePath: string, type: "create" | "delete" = "create", files = 1) => {
+		const runBatch = async (filePath: string, type: "create" | "delete" = "create", files = 2) => {
 			const batchPromise = waitForNextBatch()
 			for (let index = 0; index < files; index++) {
 				await (type === "delete" ? mockOnDidDelete : mockOnDidCreate)({
 					fsPath: index === 0 ? filePath : `${filePath}.peer.ts`,
 				})
 			}
-			await vi.advanceTimersByTimeAsync(500)
+			await vi.advanceTimersByTimeAsync(60_000)
 			return batchPromise
 		}
+		const breakerEvents = () =>
+			vi
+				.mocked(TelemetryService.instance.captureEvent)
+				.mock.calls.filter(([, props]) => props?.errorType === "circuit_breaker_open")
 
-		it("stops consuming file-system events after three consecutive failed batches", async () => {
+		it("opens after three batches whose writes all fail and then drops events", async () => {
 			await fileWatcher.initialize()
 			mockEmbedder.createEmbeddings.mockRejectedValue(new Error("embedder misconfigured"))
-
-			// Three consecutive all-fail batches trip the breaker on the third.
-			for (let i = 0; i < 3; i++) {
-				const summary = await runBatch(`/mock/workspace/src/broken-${i}.ts`, "create", 2)
-				expect(summary.processedFiles).toHaveLength(2)
-				expect(summary.processedFiles[0].status).toBe("local_error")
+			for (let index = 0; index < 3; index++) {
+				const summary = await runBatch(`/mock/workspace/src/broken-${index}.ts`)
+				expect(summary.circuitBreakerOpen).toBe(index === 2)
 			}
-			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(6)
-
-			// Further events are dropped: no batch starts and no embedder call is made.
-			const started = vi.fn()
-			fileWatcher.onDidStartBatchProcessing(started)
-			await mockOnDidCreate({ fsPath: "/mock/workspace/src/after-breaker.ts" })
+			expect(breakerEvents()).toHaveLength(1)
+			const calls = mockEmbedder.createEmbeddings.mock.calls.length
+			await mockOnDidCreate({ fsPath: "/mock/workspace/src/after.ts" })
+			expect(fileWatcher["accumulatedEvents"].size).toBe(0)
 			await vi.advanceTimersByTimeAsync(500)
-			expect(started).not.toHaveBeenCalled()
-			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(6)
+			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(calls)
 		})
 
-		it.each(["stat", "read", "parse", "embed"] as const)(
-			"does not count repeated single-file %s failures as service failures",
-			async (stage) => {
-				await fileWatcher.initialize()
-				for (let index = 0; index < 4; index++) {
-					const error = Object.assign(new Error(`${stage} failed`), { status: 400 })
-					if (stage === "stat") vi.mocked(vscode.workspace.fs.stat).mockRejectedValueOnce(error)
-					if (stage === "read") vi.mocked(vscode.workspace.fs.readFile).mockRejectedValueOnce(error)
-					if (stage === "parse") vi.mocked(codeParser.parseFile).mockRejectedValueOnce(error)
-					if (stage === "embed") mockEmbedder.createEmbeddings.mockRejectedValueOnce(error)
-					const summary = await runBatch(`/mock/workspace/src/local-${index}.ts`)
-					const [result] = summary.processedFiles
-					expect(summary.processedFiles).toHaveLength(1)
-					expect(result).toMatchObject({
-						path: `/mock/workspace/src/local-${index}.ts`,
-						status: "local_error",
-						...(stage === "embed" ? { embeddingOutcome: "failure" } : {}),
-					})
-					// The retry policy wraps embed failures; the original stays in `cause`.
-					expect(stage === "embed" ? result.error?.cause : result.error).toBe(error)
-					expect(summary.circuitBreakerOpen).toBe(false)
-				}
-			},
-		)
-
-		it.each(["stat", "read", "parse"] as const)(
-			"does not count two-file %s failures as embedding failures",
-			async (stage) => {
-				await fileWatcher.initialize()
-				const error = new Error(`${stage} failed`)
-				for (let index = 0; index < 4; index++) {
-					for (let file = 0; file < 2; file++) {
-						if (stage === "stat") vi.mocked(vscode.workspace.fs.stat).mockRejectedValueOnce(error)
-						if (stage === "read") vi.mocked(vscode.workspace.fs.readFile).mockRejectedValueOnce(error)
-						if (stage === "parse") vi.mocked(codeParser.parseFile).mockRejectedValueOnce(error)
-					}
-					const summary = await runBatch(`/mock/workspace/src/local-${index}.ts`, "create", 2)
-					expect(summary.processedFiles).toHaveLength(2)
-					expect(summary.processedFiles.every((result) => result.status === "local_error")).toBe(true)
-					expect(summary.circuitBreakerOpen).toBe(false)
-				}
-				expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
-			},
-		)
-
-		it("resets the count when one embedding succeeds and another fails", async () => {
+		it("counts a single failed removal as a storage failure", async () => {
 			await fileWatcher.initialize()
-			mockEmbedder.createEmbeddings.mockRejectedValue(new Error("Embedding failed"))
-			await runBatch("/mock/workspace/src/before-1.ts", "create", 2)
-			await runBatch("/mock/workspace/src/before-2.ts", "create", 2)
-			mockEmbedder.createEmbeddings.mockResolvedValueOnce({ embeddings: [[0.1, 0.2, 0.3]] })
-			const mixed = await runBatch("/mock/workspace/src/mixed.ts", "create", 2)
-			expect(mixed.processedFiles.map((result) => result.status).sort()).toEqual(["local_error", "success"])
-			expect(mixed.circuitBreakerOpen).toBe(false)
+			mockVectorStore.deletePointsByFilePath.mockRejectedValue(new Error("Vector store unavailable"))
 			for (let index = 0; index < 3; index++) {
-				const summary = await runBatch(`/mock/workspace/src/after-${index}.ts`, "create", 2)
+				const summary = await runBatch(`/mock/workspace/src/deleted-${index}.ts`, "delete", 1)
 				expect(summary.circuitBreakerOpen).toBe(index === 2)
 			}
 		})
 
-		it("ignores skipped files when counting embedding attempts", async () => {
+		it.each([
+			{ name: "a single failed write", files: 1, mixed: false },
+			{ name: "a batch with one successful write", files: 2, mixed: true },
+		])("does not count $name", async ({ files, mixed }) => {
 			await fileWatcher.initialize()
-			mockEmbedder.createEmbeddings.mockRejectedValue(new Error("Embedder unavailable"))
-			// One embedding failure plus a file with no blocks is still below the minimum.
-			for (let index = 0; index < 3; index++) {
-				vi.mocked(codeParser.parseFile).mockResolvedValueOnce([])
-				expect((await runBatch(`/mock/workspace/src/single-${index}.ts`, "create", 2)).circuitBreakerOpen).toBe(
+			mockEmbedder.createEmbeddings.mockImplementation(async (texts: string[]) => {
+				if (mixed && mockEmbedder.createEmbeddings.mock.calls.length % 2 === 0) {
+					return { embeddings: texts.map(() => [0.1]) }
+				}
+				throw new Error("rejected input")
+			})
+			for (let index = 0; index < 4; index++) {
+				expect((await runBatch(`/mock/workspace/src/f-${index}.ts`, "create", files)).circuitBreakerOpen).toBe(
 					false,
 				)
 			}
-			for (let index = 0; index < 3; index++) {
-				const finished = waitForNextBatch()
-				await mockOnDidCreate({ fsPath: `/mock/workspace/src/broken-${index}.ts` })
-				await mockOnDidCreate({ fsPath: `/mock/workspace/src/other-${index}.ts` })
-				await mockOnDidCreate({ fsPath: `/mock/workspace/.hidden/skipped-${index}.ts` })
-				await vi.advanceTimersByTimeAsync(500)
-				const summary = await finished
-				expect(summary.processedFiles.filter((result) => result.status === "skipped")).toHaveLength(1)
-				expect(summary.circuitBreakerOpen).toBe(index === 2)
-			}
 		})
 
-		it("preserves outage evidence across a batch with no embedding attempt", async () => {
+		it("does not count read and parse failures", async () => {
 			await fileWatcher.initialize()
-			mockEmbedder.createEmbeddings.mockRejectedValue(new Error("Embedder unavailable"))
-			await runBatch("/mock/workspace/src/fail-1.ts", "create", 2)
-			await runBatch("/mock/workspace/src/fail-2.ts", "create", 2)
-			const skipped = await runBatch("/mock/workspace/.hidden/skipped.ts")
-			expect(skipped.processedFiles[0].status).toBe("skipped")
-			expect(skipped.circuitBreakerOpen).toBe(false)
-			expect((await runBatch("/mock/workspace/src/fail-3.ts", "create", 2)).circuitBreakerOpen).toBe(true)
-		})
-
-		it("counts failed delete-only batches and drops later deletions", async () => {
-			await fileWatcher.initialize()
-			const error = new Error("Vector store unavailable")
-			mockVectorStore.deletePointsByMultipleFilePaths.mockRejectedValue(error)
-			for (let index = 0; index < 3; index++) {
-				const summary = await runBatch(`/mock/workspace/src/deleted-${index}.ts`, "delete")
-				expect(summary.batchError).toBe(error)
-				expect(summary.circuitBreakerOpen).toBe(index === 2)
-			}
-			await mockOnDidDelete({ fsPath: "/mock/workspace/src/after-trip.ts" })
-			expect(fileWatcher["accumulatedEvents"].size).toBe(0)
-			expect(vi.getTimerCount()).toBe(0)
-			await vi.advanceTimersByTimeAsync(500)
-			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledTimes(3)
-			expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
-		})
-
-		it("reports one trip and clears events without scheduling more work", async () => {
-			await fileWatcher.initialize()
-			mockEmbedder.createEmbeddings.mockRejectedValue(new Error("Embedder unavailable"))
-			const capture = vi.mocked(TelemetryService.instance.captureEvent)
-			for (let index = 0; index < 3; index++) {
-				await runBatch(`/mock/workspace/src/broken-${index}.ts`, "create", 2)
-				expect(
-					capture.mock.calls.filter(([, props]) => props?.errorType === "circuit_breaker_open"),
-				).toHaveLength(index === 2 ? 1 : 0)
-			}
-			for (let index = 0; index < 4; index++) {
-				await mockOnDidCreate({ fsPath: `/mock/workspace/src/dropped-${index}.ts` })
-				expect(fileWatcher["accumulatedEvents"].size).toBe(0)
-				expect(vi.getTimerCount()).toBe(0)
-			}
-			expect(capture).toHaveBeenCalledWith(TelemetryEventName.CODE_INDEX_ERROR, {
-				error: "File watcher stopped after repeated indexing failures",
-				location: "FileWatcher.processBatch",
-				errorType: "circuit_breaker_open",
-				failedBatches: 3,
-			})
-			expect(capture.mock.calls.filter(([, props]) => props?.errorType === "circuit_breaker_open")).toHaveLength(
-				1,
-			)
-		})
-
-		it("resets the failure counter when a batch succeeds between failures", async () => {
-			await fileWatcher.initialize()
-
-			const fail = () => mockEmbedder.createEmbeddings.mockRejectedValue(new Error("down"))
-			const succeed = () => mockEmbedder.createEmbeddings.mockResolvedValue({ embeddings: [[0.1, 0.2, 0.3]] })
-
-			// Two consecutive failures...
-			fail()
-			await runBatch("/mock/workspace/src/fail-1.ts", "create", 2)
-			await runBatch("/mock/workspace/src/fail-2.ts", "create", 2)
-
-			// ...then a success resets the counter.
-			succeed()
-			await runBatch("/mock/workspace/src/ok-1.ts")
-
-			// Only two failures since the reset: the breaker must stay closed.
-			fail()
-			await runBatch("/mock/workspace/src/fail-3.ts", "create", 2)
-			await runBatch("/mock/workspace/src/fail-4.ts", "create", 2)
-
-			const started = vi.fn()
-			fileWatcher.onDidStartBatchProcessing(started)
-			const batchPromise = waitForNextBatch()
-			await mockOnDidCreate({ fsPath: "/mock/workspace/src/fail-5.ts" })
-			await mockOnDidCreate({ fsPath: "/mock/workspace/src/fail-5-peer.ts" })
-			await vi.advanceTimersByTimeAsync(500)
-			await batchPromise
-			expect(started).toHaveBeenCalledTimes(1)
-
-			// That third consecutive failure opens the breaker; the next event is dropped.
-			await mockOnDidCreate({ fsPath: "/mock/workspace/src/after-breaker.ts" })
-			await vi.advanceTimersByTimeAsync(500)
-			expect(started).toHaveBeenCalledTimes(1)
-		})
-
-		it("counts a batch whose upsert exhausts retries as a failed batch", async () => {
-			await fileWatcher.initialize()
-			mockVectorStore.upsertPoints.mockRejectedValue(new Error("qdrant down"))
-
-			// Each batch exhausts MAX_BATCH_RETRIES (3 attempts) before failing.
-			for (let i = 0; i < 3; i++) {
-				const batchPromise = waitForNextBatch()
-				await mockOnDidCreate({ fsPath: `/mock/workspace/src/upsert-fail-${i}.ts` })
-				await vi.advanceTimersByTimeAsync(10_000)
-				const summary = await batchPromise
-				expect(summary.batchError).toBeDefined()
-			}
-			expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(9)
-
-			// Breaker is open: further events produce no upsert attempts at all.
-			const upsertCalls = mockVectorStore.upsertPoints.mock.calls.length
-			await mockOnDidCreate({ fsPath: "/mock/workspace/src/after-breaker.ts" })
-			await vi.advanceTimersByTimeAsync(10_000)
-			expect(mockVectorStore.upsertPoints.mock.calls.length).toBe(upsertCalls)
-		})
-
-		it("does not open the breaker when only isolated files in a batch fail", async () => {
-			await fileWatcher.initialize()
-
-			const defaultReadFile = () => Buffer.from("test content")
-			vi.mocked(vscode.workspace.fs.readFile).mockImplementation(async (uri: vscode.Uri) => {
-				if (uri.fsPath.includes("bad")) {
-					throw new Error("EACCES: unreadable file")
-				}
-				return defaultReadFile()
-			})
-
+			const prepare = vi.spyOn(FilePreparation.prototype, "prepareFile").mockImplementation(async (filePath) => ({
+				path: filePath,
+				status: "local_error",
+				activity: "parse",
+				error: new Error("bad"),
+			}))
 			try {
-				// Five batches in a row where exactly one of two files fails must never
-				// count as a consecutive failure.
-				for (let i = 0; i < 5; i++) {
-					const batchPromise = waitForNextBatch()
-					await mockOnDidCreate({ fsPath: `/mock/workspace/src/ok-${i}.ts` })
-					await mockOnDidCreate({ fsPath: `/mock/workspace/src/bad-${i}.ts` })
-					await vi.advanceTimersByTimeAsync(500)
-					const summary = await batchPromise
-					expect(
-						summary.processedFiles.some((result: FileProcessingResult) => result.status === "success"),
-					).toBe(true)
-					expect(
-						summary.processedFiles.some((result: FileProcessingResult) => result.status === "local_error"),
-					).toBe(true)
+				for (let index = 0; index < 4; index++) {
+					expect((await runBatch(`/mock/workspace/src/p-${index}.ts`)).circuitBreakerOpen).toBe(false)
 				}
-
-				// Breaker still closed: the next batch runs normally.
-				const started = vi.fn()
-				fileWatcher.onDidStartBatchProcessing(started)
-				const batchPromise = waitForNextBatch()
-				await mockOnDidCreate({ fsPath: "/mock/workspace/src/still-ok.ts" })
-				await vi.advanceTimersByTimeAsync(500)
-				await batchPromise
-				expect(started).toHaveBeenCalledTimes(1)
 			} finally {
-				vi.mocked(vscode.workspace.fs.readFile).mockReset()
-				vi.mocked(vscode.workspace.fs.readFile).mockResolvedValue(defaultReadFile())
+				prepare.mockRestore()
 			}
+		})
+
+		it("closes again when the watcher is initialized again", async () => {
+			await fileWatcher.initialize()
+			mockEmbedder.createEmbeddings.mockRejectedValue(new Error("down"))
+			for (let index = 0; index < 3; index++) await runBatch(`/mock/workspace/src/b-${index}.ts`)
+			fileWatcher.dispose()
+			await fileWatcher.initialize()
+			mockEmbedder.createEmbeddings.mockResolvedValue({ embeddings: [[0.1]] })
+			const summary = await runBatch("/mock/workspace/src/ok.ts", "create", 1)
+			expect(summary.circuitBreakerOpen).toBe(false)
+			expect(summary.processedFiles).toEqual([{ path: "/mock/workspace/src/ok.ts", status: "success" }])
 		})
 	})
 
@@ -662,6 +765,17 @@ describe("FileWatcher", () => {
 			fileWatcher.dispose()
 
 			expect(mockWatcher.dispose).toHaveBeenCalled()
+		})
+
+		it("keeps batch events working after dispose and re-initialize (restart)", async () => {
+			await fileWatcher.initialize()
+			fileWatcher.dispose()
+			await fileWatcher.initialize()
+			const batchPromise = waitForNextBatch()
+			await mockOnDidChange({ fsPath: "/mock/workspace/src/file.ts" })
+			await flushBatch()
+			const summary = await batchPromise
+			expect(summary.processedFiles).toEqual([{ path: "/mock/workspace/src/file.ts", status: "success" }])
 		})
 	})
 })
