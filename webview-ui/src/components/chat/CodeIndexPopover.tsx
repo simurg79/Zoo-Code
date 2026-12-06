@@ -686,8 +686,9 @@ export const CodeIndexPopover: React.FC<CodeIndexPopoverProps> = ({
 									})}
 								/>
 								{t(`settings:codeIndex.indexingStatuses.${indexingStatus.systemStatus.toLowerCase()}`)}
-								{/* The backend wait message has a UTC time; the wait list below shows it localized. */}
-								{indexingStatus.message && !indexingStatus.providerWaits?.length
+								{/* The backend sets the UTC wait message only in Indexing; the wait list shows it localized. */}
+								{indexingStatus.message &&
+								!(indexingStatus.systemStatus === "Indexing" && indexingStatus.providerWaits?.length)
 									? ` - ${indexingStatus.message}`
 									: ""}
 							</div>

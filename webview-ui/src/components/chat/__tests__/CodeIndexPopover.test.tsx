@@ -364,7 +364,7 @@ describe("CodeIndexPopover indexing reliability", () => {
 			expect(screen.getByText(path)).toBeVisible()
 			expect(screen.getByRole("status")).not.toHaveTextContent(path)
 		}
-		expect(screen.queryByText(/2026-11-11T12:02:00.000Z/)).not.toBeInTheDocument()
+		expect(screen.queryByText(/2026-11-11T12:02:00\.000Z/)).not.toBeInTheDocument()
 		expect(screen.getByRole("status")).toHaveTextContent("1 / src/failed.ts")
 		const stop = screen.getByRole("button", { name: "settings:codeIndex.stopIndexingButton" })
 		expect(stop).toBeEnabled()
@@ -373,6 +373,16 @@ describe("CodeIndexPopover indexing reliability", () => {
 		publishStatus({ ...indexingStatus, providerWaits: [], failedFiles: [] })
 		expect(screen.queryByText(/Waiting for/)).not.toBeInTheDocument()
 		expect(screen.queryByRole("status")).not.toBeInTheDocument()
+	})
+
+	it.each(["Error", "Stopping"])("keeps the %s message while a provider pause is active", (systemStatus) => {
+		renderStatusPopover({
+			...indexingStatus,
+			systemStatus,
+			message: "Failed to clear vector collection: boom",
+			providerWaits: [{ service: "openai", waitingFiles: [] }],
+		})
+		expect(screen.getByText(/Failed to clear vector collection: boom/)).toBeVisible()
 	})
 
 	it.each(["empty", "omitted"])("clears waiting-only snapshots when waits are %s", (snapshot) => {
