@@ -973,8 +973,8 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			vi.spyOn(manager, "isFeatureEnabled", "get").mockReturnValue(true)
 			const results = [{ id: "point", score: 0.9 }]
 			const searchIndex = vi.fn().mockResolvedValue(results)
-			// The double provides only searchIndex, the one member this path calls.
-			manager["_sembleProvider"] = { searchIndex } as unknown as SembleProvider
+			// The double provides searchIndex and the stopIndexing call made by registry disposal.
+			manager["_sembleProvider"] = { searchIndex, stopIndexing: vi.fn() } as unknown as SembleProvider
 			await expect(manager.searchIndex("query", "src")).resolves.toEqual({ results, ...complete })
 			expect(searchIndex).toHaveBeenCalledWith("query", "src")
 		})
