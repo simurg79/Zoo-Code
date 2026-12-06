@@ -37,6 +37,7 @@ vi.mock("@/i18n/TranslationContext", () => ({
 				"chat:indexingStatus.error": "Index error",
 				"chat:indexingStatus.stopping": "Stopping indexing...",
 				"chat:indexingStatus.status": "Index status",
+				"settings:codeIndex.indexingFilesAwaitingRetry": `Awaiting retry ${parameters?.count}: ${parameters?.path}: ${parameters?.reason}`,
 				"settings:codeIndex.indexingFilesRetrying": `Retrying ${parameters?.count}: ${parameters?.path}: ${parameters?.reason}`,
 				"settings:codeIndex.indexingFilesFailed": `Failed ${parameters?.count}: ${parameters?.path}: ${parameters?.reason}`,
 				"settings:codeIndex.failedFileDetails": "Failed file details",
@@ -53,11 +54,11 @@ const baseStatus: IndexingStatus = {
 	currentItemUnit: "files",
 }
 
-const failureStatus = (state: "retrying" | "exhausted"): IndexingStatus => {
+const failureStatus = (state: "awaiting-retry" | "retrying" | "exhausted"): IndexingStatus => {
 	const failure = { path: "src/failed.ts", activity: "embed", reason: "Provider unavailable", state } as const
 	return {
 		...baseStatus,
-		systemStatus: state === "retrying" ? "Indexing" : "Standby",
+		systemStatus: state === "exhausted" ? "Standby" : "Indexing",
 		processedItems: 25,
 		totalItems: 100,
 		workspacePath: "/workspace",
@@ -114,21 +115,21 @@ describe("IndexingStatusBadge", () => {
 		expect(statusDot()).toHaveClass("bg-yellow-500", "animate-pulse")
 	})
 
-	it.each(["retrying", "exhausted"] as const)(
-		"indicates %s failures and passes the whole status to the popover",
-		(state) => {
-			render(<IndexingStatusBadge />)
-			const status = failureStatus(state)
-			publishStatus(status)
-			const prefix = state === "retrying" ? "Indexing 25% - Retrying" : "Index ready - Failed"
-			expect(screen.getByRole("button")).toHaveAttribute(
-				"aria-label",
-				`${prefix} 1: src/failed.ts: Provider unavailable`,
-			)
-			expect(statusDot()).toHaveClass(state === "retrying" ? "bg-yellow-500" : "bg-amber-500")
-			expect(lastPopoverStatus()).toEqual(status)
-		},
-	)
+	it.each([
+		["awaiting-retry", "Indexing 25% - Awaiting retry", "bg-yellow-500"],
+		["retrying", "Indexing 25% - Retrying", "bg-yellow-500"],
+		["exhausted", "Index ready - Failed", "bg-amber-500"],
+	] as const)("indicates %s failures and passes the whole status to the popover", (state, prefix, color) => {
+		render(<IndexingStatusBadge />)
+		const status = failureStatus(state)
+		publishStatus(status)
+		expect(screen.getByRole("button")).toHaveAttribute(
+			"aria-label",
+			`${prefix} 1: src/failed.ts: Provider unavailable`,
+		)
+		expect(statusDot()).toHaveClass(color)
+		expect(lastPopoverStatus()).toEqual(status)
+	})
 
 	it.each(["Error", "Stopping"])("does not replace %s with a failure summary", (systemStatus) => {
 		render(<IndexingStatusBadge />)

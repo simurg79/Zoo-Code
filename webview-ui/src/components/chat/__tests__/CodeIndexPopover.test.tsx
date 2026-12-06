@@ -352,6 +352,7 @@ describe("CodeIndexPopover indexing reliability", () => {
 	it("keeps two provider waits separate from genuine failures and Stop enabled", () => {
 		renderStatusPopover({
 			...failedStatus("retrying"),
+			message: "Waiting for openai; indexing resumes automatically at 2026-11-11T12:02:00.000Z",
 			providerWaits: [
 				{ service: "openai", resumeAt: Date.now() + 120_000, waitingFiles: ["src/waiting-embed.ts"] },
 				{ service: "qdrant", waitingFiles: ["src/waiting-store.ts"] },
@@ -363,6 +364,7 @@ describe("CodeIndexPopover indexing reliability", () => {
 			expect(screen.getByText(path)).toBeVisible()
 			expect(screen.getByRole("status")).not.toHaveTextContent(path)
 		}
+		expect(screen.queryByText(/2026-11-11T12:02:00.000Z/)).not.toBeInTheDocument()
 		expect(screen.getByRole("status")).toHaveTextContent("1 / src/failed.ts")
 		const stop = screen.getByRole("button", { name: "settings:codeIndex.stopIndexingButton" })
 		expect(stop).toBeEnabled()
