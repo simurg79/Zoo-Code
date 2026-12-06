@@ -1,11 +1,10 @@
 import * as vscode from "vscode"
 import { ContextProxy } from "../../core/config/ContextProxy"
-import { VectorStoreSearchResult } from "./interfaces"
 import { IndexingState } from "./interfaces/manager"
 import { CodeIndexConfigManager } from "./config-manager"
 import type { CodeIndexStateManager } from "./state-manager"
 import { CodeIndexServiceFactory } from "./service-factory"
-import { CodeIndexSearchService } from "./search-service"
+import { CodeIndexSearchService, type CodeIndexSearchResponse } from "./search-service"
 import { CodeIndexOrchestrator } from "./orchestrator"
 import { CacheManager } from "./cache-manager"
 import { SembleProvider } from "./semble"
@@ -437,12 +436,13 @@ export class CodeIndexManager {
 		}
 	}
 
-	public async searchIndex(query: string, directoryPrefix?: string): Promise<VectorStoreSearchResult[]> {
+	public async searchIndex(query: string, directoryPrefix?: string): Promise<CodeIndexSearchResponse> {
+		const empty: CodeIndexSearchResponse = { results: [], incomplete: false, failedPaths: [], waitingPaths: [] }
 		if (!this.isFeatureEnabled) {
-			return []
+			return empty
 		}
 		if (this._sembleProvider) {
-			return this._sembleProvider.searchIndex(query, directoryPrefix)
+			return { ...empty, results: await this._sembleProvider.searchIndex(query, directoryPrefix) }
 		}
 		this.assertInitialized()
 		return this._searchService!.searchIndex(query, directoryPrefix)
@@ -539,6 +539,7 @@ export class CodeIndexManager {
 			this._stateManager,
 			embedder,
 			vectorStore,
+			this.failureRegistry,
 			this.pacers,
 		)
 

@@ -1,4 +1,5 @@
 {
+	"searchProviderRateLimited": "搜尋供應商已限制請求速率。供應商的等待時間結束後，索引將自動恢復。",
 	"authenticationFailed": "建立內嵌失敗：驗證失敗。請檢查您的 API 金鑰。",
 	"failedWithStatus": "嘗試 {{attempts}} 次後建立內嵌失敗：HTTP {{statusCode}} - {{errorMessage}}",
 	"failedWithError": "嘗試 {{attempts}} 次後建立內嵌失敗：{{errorMessage}}",

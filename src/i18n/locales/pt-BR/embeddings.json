@@ -1,4 +1,5 @@
 {
+	"searchProviderRateLimited": "O provedor de pesquisa limitou a taxa de solicitações. A indexação é retomada automaticamente após o tempo de espera do provedor.",
 	"authenticationFailed": "Falha ao criar embeddings: Falha na autenticação. Verifique sua chave de API.",
 	"failedWithStatus": "Falha ao criar embeddings após {{attempts}} tentativas: HTTP {{statusCode}} - {{errorMessage}}",
 	"failedWithError": "Falha ao criar embeddings após {{attempts}} tentativas: {{errorMessage}}",

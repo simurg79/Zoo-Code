@@ -1,4 +1,5 @@
 {
+	"searchProviderRateLimited": "搜索提供商已限制请求速率。提供商的等待时间结束后，索引将自动恢复。",
 	"authenticationFailed": "创建嵌入失败：身份验证失败。请检查您的 API 密钥。",
 	"failedWithStatus": "尝试 {{attempts}} 次后创建嵌入失败：HTTP {{statusCode}} - {{errorMessage}}",
 	"failedWithError": "尝试 {{attempts}} 次后创建嵌入失败：{{errorMessage}}",

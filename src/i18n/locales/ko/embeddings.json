@@ -1,4 +1,5 @@
 {
+	"searchProviderRateLimited": "검색 공급자의 요청 속도 제한에 도달했습니다. 공급자의 대기 시간이 끝나면 인덱싱이 자동으로 재개됩니다.",
 	"authenticationFailed": "임베딩 생성 실패: 인증에 실패했습니다. API 키를 확인하세요.",
 	"failedWithStatus": "{{attempts}}번 시도 후 임베딩 생성 실패: HTTP {{statusCode}} - {{errorMessage}}",
 	"failedWithError": "{{attempts}}번 시도 후 임베딩 생성 실패: {{errorMessage}}",

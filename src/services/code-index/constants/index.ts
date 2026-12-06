@@ -21,7 +21,6 @@ export const BATCH_SEGMENT_THRESHOLD = 60 // Number of code segments to batch fo
 export const FILE_RETRY_ATTEMPTS = 3
 export const FILE_RETRY_BASE_DELAY_MS = 500
 export const PACER_MAX_BACKOFF_MS = 300_000
-export const PACED_EMBEDDING_TIMEOUT_MS = 60_000
 export const CIRCUIT_BREAKER_BATCH_THRESHOLD = 3 // Consecutive failed batches before the file watcher's circuit breaker opens
 export const PARSING_CONCURRENCY = 10
 
