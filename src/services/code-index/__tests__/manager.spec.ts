@@ -502,6 +502,42 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			expect(manager["_searchService"]).toBeInstanceOf(CodeIndexSearchService)
 		})
 
+		it("returns partial search metadata through the recreated search service", async () => {
+			manager["_cacheManager"] = new CacheManager(makeExtensionContext(), testWorkspacePath)
+			const results = [{ id: "point", score: 0.9 }]
+			const createEmbeddings = vi.fn().mockResolvedValue({ embeddings: [[1, 0]] })
+			const search = vi.fn().mockResolvedValue(results)
+			mockEmbedder.createEmbeddings = createEmbeddings
+			mockVectorStore.search = search
+			mockStateManager.getCurrentStatus.mockReturnValue({ systemStatus: "Indexed" })
+			manager["failureRegistry"].renew("src/failed.ts", "revision")
+			manager["failureRegistry"].record(
+				"src/failed.ts",
+				"revision",
+				"embed",
+				"unavailable",
+				3,
+				"exhausted",
+				"server",
+			)
+			const waitingPaths = vi.spyOn(manager["pacers"], "waitingPaths").mockReturnValue(["src/waiting.ts"])
+
+			try {
+				await manager["_recreateServices"]()
+				const response = await manager.searchIndex("query", "src")
+				expect(response).toEqual({
+					results,
+					incomplete: true,
+					failedPaths: ["src/failed.ts"],
+					waitingPaths: ["src/waiting.ts"],
+				})
+				expect(createEmbeddings).toHaveBeenCalledExactlyOnceWith(["query"])
+				expect(search).toHaveBeenCalledExactlyOnceWith([1, 0], path.normalize("src"), undefined, undefined)
+			} finally {
+				waitingPaths.mockRestore()
+			}
+		})
+
 		it("should handle embedder creation failure", async () => {
 			// Arrange
 			mockServiceFactoryInstance.createServices.mockImplementation(() => {
