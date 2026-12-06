@@ -7,6 +7,7 @@ import { CodeIndexConfigManager } from "../config-manager"
 import { CodeIndexServiceFactory } from "../service-factory"
 import { CodeIndexOrchestrator } from "../orchestrator"
 import { CodeIndexSearchService } from "../search-service"
+import type { SembleProvider } from "../semble"
 import type { MockedClass } from "vitest"
 import * as path from "path"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
@@ -957,6 +958,25 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 
 			expect(mockOrchestrator.stopIndexing).toHaveBeenCalled()
 			expect(mockStateManager.setSystemState).toHaveBeenCalledWith("Standby", "Code indexing is disabled")
+		})
+	})
+
+	describe("searchIndex", () => {
+		const complete = { incomplete: false, failedPaths: [], waitingPaths: [] }
+
+		it("returns a complete empty response when the feature is disabled", async () => {
+			vi.spyOn(manager, "isFeatureEnabled", "get").mockReturnValue(false)
+			await expect(manager.searchIndex("query")).resolves.toEqual({ results: [], ...complete })
+		})
+
+		it("wraps Semble results in a complete response", async () => {
+			vi.spyOn(manager, "isFeatureEnabled", "get").mockReturnValue(true)
+			const results = [{ id: "point", score: 0.9 }]
+			const searchIndex = vi.fn().mockResolvedValue(results)
+			// The double provides only searchIndex, the one member this path calls.
+			manager["_sembleProvider"] = { searchIndex } as unknown as SembleProvider
+			await expect(manager.searchIndex("query", "src")).resolves.toEqual({ results, ...complete })
+			expect(searchIndex).toHaveBeenCalledWith("query", "src")
 		})
 	})
 })

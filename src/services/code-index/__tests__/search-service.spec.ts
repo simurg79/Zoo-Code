@@ -137,11 +137,23 @@ describe("CodeIndexSearchService (CI-SS-01)", () => {
 		expect(response).toMatchObject({ incomplete: true, failedPaths: [], waitingPaths: [] })
 	})
 
-	it("does not set Error when a query fails", async () => {
+	it("does not set Error when a query fails, and the next search succeeds", async () => {
 		const { service, embedder, setSystemState } = prepare("Indexed")
-		embedder.createEmbeddings.mockRejectedValue(Object.assign(new Error("bad"), { status: 400 }))
+		embedder.createEmbeddings.mockRejectedValueOnce(Object.assign(new Error("bad"), { status: 400 }))
 		await expect(service.searchIndex("query")).rejects.toThrow()
 		expect(setSystemState).not.toHaveBeenCalled()
+		await expect(service.searchIndex("query")).resolves.toMatchObject({ results: [], incomplete: false })
+	})
+
+	it("reports Standby with only waiting paths as incomplete", async () => {
+		const { service, pacers } = prepare("Standby")
+		const release = await withWaitingPath(pacers, "w.ts")
+		try {
+			const response = await service.searchIndex("query")
+			expect(response).toMatchObject({ incomplete: true, failedPaths: [], waitingPaths: ["w.ts"] })
+		} finally {
+			await release()
+		}
 	})
 
 	it("turns a query rate limit into SearchProviderRateLimitError without waiting", async () => {
